@@ -79,6 +79,14 @@ public sealed class TeleprompterSettingsViewModel : ViewModelBase
     /// <summary>Opções do combo "Tela de saída" — "Nenhuma" (Value nulo, fica sem janela de Teleprompter nenhuma) no topo + uma por monitor detectado agora, mesmo padrão de combo "Nenhuma"/escolha explícita já usado por <see cref="BackgroundArtSettingsViewModel.ActiveOptions"/>. Reage a mudanças no layout fixo compartilhado — ver comentário de classe.</summary>
     public ObservableCollection<ComboOption<string?>> ScreenOptions { get; }
 
+    /// <summary>
+    /// Sprint Telas-Central-Unica (2026-12-09): layout fixo compartilhado — MESMA instância injetada
+    /// nos dois Decks. A XAML de <see cref="Views.TeleprompterSettingsPanel"/> usa isto só pra expor
+    /// o botão "Identificar" (<c>ScreenLayout.IdentifyScreenCommand</c>) ao lado do combo de tela —
+    /// mesmo padrão de <see cref="DeckSettingsViewModel.ScreenLayout"/>.
+    /// </summary>
+    public ScreenLayoutSettingsViewModel ScreenLayout => _screenLayout;
+
     /// <summary><c>MonitorResolver.GetStableId</c> (Sprint Telas-ID-Estável, 2026-12-09 — antes era <c>Screen.DeviceName</c> cru) da tela escolhida pro Teleprompter, ou nulo = nenhuma (sem janela de saída).</summary>
     public string? SelectedScreenDeviceName
     {

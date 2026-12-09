@@ -3,6 +3,7 @@ using System.Linq;
 using System.Windows.Input;
 using CartucheiraVideo.Configuration;
 using CartucheiraVideo.Presentation.Mvvm;
+using CartucheiraVideo.Presentation.Views;
 
 namespace CartucheiraVideo.Presentation.ViewModels;
 
@@ -61,6 +62,7 @@ public sealed class ScreenLayoutSettingsViewModel : ViewModelBase
                 .Select(e => new ScreenLayoutEntry(e.DeviceName, e.Width, e.Height, e.X, e.Y, e.SlotIndex)));
 
         PullFromWindowsCommand = new RelayCommand(_ => PullFromWindows());
+        IdentifyScreenCommand = new RelayCommand(p => IdentifyScreen(p as string));
     }
 
     /// <summary>
@@ -76,6 +78,21 @@ public sealed class ScreenLayoutSettingsViewModel : ViewModelBase
 
     /// <summary>Re-lê <c>Screen.AllScreens</c> agora e substitui <see cref="Entries"/> — único jeito de mudar o layout fixo (nunca acontece sozinho). Só aplicado/persistido de verdade quando o operador clicar em Salvar depois.</summary>
     public ICommand PullFromWindowsCommand { get; }
+
+    /// <summary>
+    /// Sprint Telas-Central-Unica (2026-12-09): abre uma janela "Identificar" (texto gigante, alguns
+    /// segundos, fecha sozinha — ver <see cref="Views.ScreenIdentifyWindow"/>) em cima do monitor
+    /// físico correspondente ao identificador estável recebido como parâmetro (<c>CommandParameter</c>
+    /// vindo da XAML — <c>ScreenOptionViewModel.DeviceName</c> numa linha da aba Telas de um Deck, ou
+    /// <c>TeleprompterSettingsViewModel.SelectedScreenDeviceName</c>). Depois de três rodadas seguidas
+    /// tentando fazer o número "Tela N" bater com o que o Windows mostra, sem confirmação real de
+    /// sucesso — este comando é a alternativa definitiva: deixa o PRÓPRIO operador confirmar, com os
+    /// olhos, qual linha corresponde a qual monitor físico, independente de qualquer número bater ou
+    /// não. Compartilhado pelos dois Decks e pelo Teleprompter (mesma instância injetada, ver
+    /// <see cref="SettingsViewModel"/>) — um único botão "Identificar" por linha/seleção em qualquer
+    /// uma das três abas.
+    /// </summary>
+    public ICommand IdentifyScreenCommand { get; }
 
     /// <summary>Mensagem de feedback mostrada ao lado do botão logo depois de puxar — estado só de UI, não persistido, some ao reabrir a janela de Configurações.</summary>
     public string? LastPullStatus
@@ -118,6 +135,31 @@ public sealed class ScreenLayoutSettingsViewModel : ViewModelBase
             1 => "1 tela puxada do Windows agora. Clique em Salvar para fixar esta configuração como padrão.",
             _ => $"{Entries.Count} telas puxadas do Windows agora. Clique em Salvar para fixar esta configuração como padrão."
         };
+    }
+
+    /// <summary>
+    /// Sprint Telas-Central-Unica (2026-12-09): resolve o <c>Screen</c> ao vivo pelo identificador
+    /// estável recebido (<see cref="MonitorResolver.TryFindCurrentScreen"/>) e abre a janela
+    /// "Identificar" nele — "falha honesta" se o monitor não estiver conectado agora (nulo ou vazio),
+    /// avisa em <see cref="LastPullStatus"/> em vez de travar/não fazer nada silenciosamente.
+    /// </summary>
+    private void IdentifyScreen(string? stableId)
+    {
+        if (string.IsNullOrEmpty(stableId))
+        {
+            return;
+        }
+
+        var screen = MonitorResolver.TryFindCurrentScreen(stableId);
+        if (screen is null)
+        {
+            LastPullStatus = "Essa tela não está conectada agora — não dá pra identificar. Confira se a placa/cabo/TV estão ligados.";
+            return;
+        }
+
+        var displayNumber = MonitorResolver.TryGetWindowsDisplayNumber(screen);
+        var label = displayNumber is int number ? $"Tela {number}" : "Tela";
+        ScreenIdentifyWindow.ShowOn(screen, label);
     }
 
     /// <summary>Grava o layout atual (puxado nesta sessão, ou herdado do disco se nenhum Pull foi feito) de volta no snapshot — chamado pelo Salvar global, mesmo padrão simples de <c>NdiNetworkSettingsViewModel.ApplyTo</c>/<c>BackgroundArtSettingsViewModel.ApplyTo</c>.</summary>

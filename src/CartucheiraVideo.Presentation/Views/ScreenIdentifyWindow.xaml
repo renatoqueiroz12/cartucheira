@@ -1,0 +1,36 @@
+<Window x:Class="CartucheiraVideo.Presentation.Views.ScreenIdentifyWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Cartucheira Vídeo — Identificar Tela"
+        WindowStyle="None"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        Background="#CC000000">
+
+    <!--
+        Sprint Telas-Central-Unica (2026-12-09): depois de três rodadas seguidas tentando fazer o
+        NÚMERO mostrado pelo software bater com o número que o Windows mostra em Configurações →
+        Sistema → Tela (sem confirmação real de sucesso do usuário nas duas primeiras), a aposta
+        nesta sprint muda de direção — em vez de tentar adivinhar/replicar o algoritmo interno do
+        Windows pra numerar monitores (não documentado publicamente, e aparentemente não é só o
+        sufixo de "\\.\DISPLAYn", como as sprints anteriores assumiram), este botão deixa o PRÓPRIO
+        operador confirmar visualmente qual linha da lista corresponde a qual monitor físico — mesma
+        ideia do botão "Identificar" que o Windows já tem em Configurações → Sistema → Tela, só que
+        aplicado a QUALQUER tela detectada pela Cartucheira, Deck 1/Deck 2/Teleprompter inclusive.
+        Janela sem conteúdo de UI nenhum além do texto gigante — fecha sozinha depois de alguns
+        segundos (ver ScreenIdentifyWindow.xaml.cs), nunca precisa de interação do operador.
+    -->
+    <Grid>
+        <TextBlock x:Name="LabelText"
+                   Text="Tela"
+                   Foreground="White"
+                   FontSize="120"
+                   FontWeight="Bold"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center"
+                   TextAlignment="Center"
+                   TextWrapping="Wrap"
+                   Margin="40" />
+    </Grid>
+</Window>

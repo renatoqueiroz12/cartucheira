@@ -318,7 +318,17 @@
                             <ListBox.ItemTemplate>
                                 <DataTemplate DataType="{x:Type vm:ScreenOptionViewModel}">
                                     <StackPanel Margin="0,4">
-                                        <CheckBox Content="{Binding Label}" IsChecked="{Binding IsSelected}" />
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <CheckBox Grid.Column="0" Content="{Binding Label}" IsChecked="{Binding IsSelected}" />
+                                            <Button Grid.Column="1" Content="Identificar" Padding="8,2"
+                                                    IsEnabled="{Binding IsCurrentlyConnected}"
+                                                    Command="{Binding DataContext.ScreenLayout.IdentifyScreenCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding DeviceName}" />
+                                        </Grid>
                                         <TextBlock Text="Não detectada agora — confira se a placa/cabo/TV estão ligados. A seleção continua salva; nada aqui tenta se reorganizar sozinho."
                                                    Foreground="{DynamicResource Brush.TextFaint}" FontSize="{StaticResource FontSize.Micro}"
                                                    Margin="22,2,0,0" TextWrapping="Wrap"
@@ -333,6 +343,8 @@
                         </ListBox>
                         <TextBlock Text="Esta lista NÃO é mais recalculada sozinha a cada abertura de Configurações: clique em &quot;Puxar configuração do Windows&quot; com as telas já ligadas e organizadas do jeito que você quer, confira a lista acima e clique em Salvar — a partir daí ela vira o padrão fixo. Desligar uma TV/tela depois só marca a linha dela como &quot;não detectada agora&quot;; religar volta a marcar como conectada — nada é renumerado ou reorganizado sozinho. Antes do primeiro &quot;Puxar&quot;, a lista continua sendo montada direto do Windows, como sempre foi."
                                    Foreground="{DynamicResource Brush.TextFaint}" FontSize="{StaticResource FontSize.Micro}" Margin="0,6,0,0" TextWrapping="Wrap" />
+                        <TextBlock Text="Se o número &quot;Tela N&quot; aqui não bater com o que o Windows mostra, não confie no número — clique em &quot;Identificar&quot; ao lado da linha: um texto grande aparece por alguns segundos na tela física correspondente, pra você confirmar com os olhos qual linha é qual monitor."
+                                   Foreground="{DynamicResource Brush.TextFaint}" FontSize="{StaticResource FontSize.Micro}" Margin="0,4,0,0" TextWrapping="Wrap" />
                     </StackPanel>
                     <CheckBox Content="Mostrar arte de fundo quando parado" IsChecked="{Binding UseBackgroundArt}" Margin="0,0,0,4" />
                     <TextBlock Text="Mesmo toggle da aba Resolume — quando este Deck não estiver tocando, as telas marcadas acima (e o NDI/Resolume, se ligado) passam a mostrar a arte ativa escolhida em Configurações → Arte de Fundo, em vez de ficar com o último quadro congelado."

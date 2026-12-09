@@ -41,8 +41,19 @@
 
             <StackPanel Style="{StaticResource Theme.FieldGroup}">
                 <TextBlock Text="Tela de saída" Style="{StaticResource Theme.FieldLabel}" />
-                <ComboBox ItemsSource="{Binding ScreenOptions}" DisplayMemberPath="Label" SelectedValuePath="Value"
-                          SelectedValue="{Binding SelectedScreenDeviceName}" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ComboBox Grid.Column="0" ItemsSource="{Binding ScreenOptions}" DisplayMemberPath="Label" SelectedValuePath="Value"
+                              SelectedValue="{Binding SelectedScreenDeviceName}" />
+                    <Button Grid.Column="1" Content="Identificar" Padding="8,2" Margin="6,0,0,0"
+                            Command="{Binding ScreenLayout.IdentifyScreenCommand}"
+                            CommandParameter="{Binding SelectedScreenDeviceName}" />
+                </Grid>
+                <TextBlock Text="Se o número &quot;Tela N&quot; aqui não bater com o que o Windows mostra, não confie no número — clique em &quot;Identificar&quot;: um texto grande aparece por alguns segundos na tela física escolhida, pra você confirmar com os olhos qual é qual."
+                           Foreground="{DynamicResource Brush.TextFaint}" FontSize="{StaticResource FontSize.Micro}" Margin="0,4,0,0" TextWrapping="Wrap" />
             </StackPanel>
 
             <StackPanel Style="{StaticResource Theme.FieldGroup}" Orientation="Horizontal">

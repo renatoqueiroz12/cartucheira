@@ -282,27 +282,27 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             ? $"Comando externo por mesa de áudio (UDP) pronto em 127.0.0.1:{udpStart.Port}."
             : $"Comando externo por mesa de áudio (UDP) indisponível: {udpStart.ErrorMessage}";
 
-        // Sprint Playlist-Dashboard (2026-11-14): sobe a dashboard web (ou fica honestamente
-        // desligada, se a pasta raiz ainda não foi configurada) — ver ReapplyPlaylistDashboardSettings.
-        // Sprint Controle-Remoto-TP (2026-11-17): _teleprompter já foi construído acima (linha
-        // _teleprompter = new TeleprompterViewModel(...)) — passado direto (mesmo princípio de
-        // DeckA/DeckB), não por callback, porque a instância nunca troca durante a vida do programa.
-        // Sprint GC (2026-11-17): _gc já foi construído acima (linha _gc = new GcViewModel(...)) —
-        // passado direto, mesmo princípio de _teleprompter. getGcFieldLayout segue o mesmo padrão de
-        // getBackgroundArtPresets (lido de novo a cada requisição, reflete qualquer edição salva em
-        // Configurações → GC sem precisar reiniciar a dashboard).
-        // Sprint Cartucheira-Dashboard (2026-11-23): getVinhetasRootFolder/getTrilhasRootFolder mesmo
-        // padrão — lidas de novo a cada requisição de /api/cartucheira/*, refletem a pasta raiz salva
-        // em Configurações → Cartucheira sem precisar reiniciar a dashboard (ver comentário completo
-        // no campo _getVinhetasRootFolder do Coordinator).
+        // Sprint Playlist-Dashboard (2026-11-14): sobe o controle remoto ao vivo (Teleprompter/GC)
+        // — ver ReapplyPlaylistDashboardSettings. Sprint Controle-Remoto-TP (2026-11-17): _teleprompter
+        // já foi construído acima (linha _teleprompter = new TeleprompterViewModel(...)) — passado
+        // direto (mesmo princípio de DeckA/DeckB), não por callback, porque a instância nunca troca
+        // durante a vida do programa. Sprint GC (2026-11-17): _gc já foi construído acima (linha
+        // _gc = new GcViewModel(...)) — passado direto, mesmo princípio de _teleprompter.
+        // getGcFieldLayout é lido de novo a cada requisição, reflete qualquer edição salva em
+        // Configurações → GC sem precisar reiniciar o servidor.
+        //
+        // Sprint Separação-Sistema-Player (2026-12-07): este coordinator ficou só com Teleprompter/GC
+        // — a Programação (Playlist de vídeo/Vinhetas/Trilhas/Usuários) foi portada pro
+        // `CartucheiraVideo.SystemHost` (Serviço do Windows novo, ver
+        // arquitetura/separacao-sistema-roteiro.md), por isso getBackgroundArtPresets/
+        // getVinhetasRootFolder/getTrilhasRootFolder saíram do construtor (não fazem sentido mais
+        // aqui — ver ExportSystemHostSettings, chamado por ReapplyPlaylistDashboardSettings, que
+        // exporta essas mesmas Configurações pro arquivo compartilhado que o SystemHost lê).
         _playlistDashboardCoordinator = new PlaylistDashboardCoordinator(
             SetStatus,
-            () => _persistedSettings.BackgroundArtPresets,
             _teleprompter,
             _gc,
-            () => _persistedSettings.Gc.FieldLayout,
-            () => _persistedSettings.Cartridges.VinhetasFolderPath,
-            () => _persistedSettings.Cartridges.TrilhasFolderPath);
+            () => _persistedSettings.Gc.FieldLayout);
         ReapplyPlaylistDashboardSettings();
 
         ApplyExternalTriggerSettings();
@@ -1128,20 +1128,27 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     /// <summary>
     /// Sprint Playlist-Dashboard (2026-11-14): sobe/resobe o <see cref="_playlistDashboardCoordinator"/>
-    /// com a pasta raiz/porta atuais — sempre chamado (barato: o coordinator só descarta e recria o
-    /// host HTTP se já existia um, ver <see cref="PlaylistDashboardCoordinator.ApplySettings"/>). A
-    /// regra de Firewall é mais cara (pode pedir UAC), por isso só é reaplicada quando a porta
+    /// (Teleprompter/GC) com a porta atual — sempre chamado (barato: o coordinator só descarta e
+    /// recria o host HTTP se já existia um, ver <see cref="PlaylistDashboardCoordinator.ApplySettings"/>).
+    /// A regra de Firewall é mais cara (pode pedir UAC), por isso só é reaplicada quando a porta
     /// desejada OU o desenho da regra (<see cref="PlaylistDashboardFirewallGuard.RuleSchemaVersion"/>)
     /// mudaram desde a última vez que funcionou — mesmo princípio de <see cref="ReapplyNdiFirewallGuard"/>.
-    /// Porta nula (pasta raiz vazia, módulo desligado) remove a regra em vez de criar.
+    ///
+    /// Sprint Separação-Sistema-Player (2026-12-07): esta porta é sempre
+    /// <see cref="PlaylistSettingsSnapshot.LiveRemotePort"/> agora (nunca nula — Teleprompter/GC
+    /// sempre sobem junto com a Cartucheira, ver comentário de classe do coordinator) — a porta de
+    /// Programação (<see cref="PlaylistSettingsSnapshot.DashboardPort"/>) passou a ser liberada pelo
+    /// próprio <c>CartucheiraVideo.SystemHost</c>, sem nenhuma regra aplicada por aqui. Também exporta
+    /// a config compartilhada pro SystemHost ler (<see cref="ExportSystemHostSettings"/>) — toda vez
+    /// que esta função roda (construção e toda vez que Configurações fecha), pra refletir qualquer
+    /// mudança relevante sem precisar reiniciar o Serviço.
     /// </summary>
     private void ReapplyPlaylistDashboardSettings()
     {
         _playlistDashboardCoordinator.ApplySettings(_persistedSettings.Playlist);
+        ExportSystemHostSettings();
 
-        var desiredPort = string.IsNullOrWhiteSpace(_persistedSettings.Playlist.RootFolder)
-            ? (int?)null
-            : _persistedSettings.Playlist.DashboardPort;
+        var desiredPort = _persistedSettings.Playlist.LiveRemotePort;
 
         if (_persistedSettings.PlaylistDashboardFirewallAppliedForPort == desiredPort
             && _persistedSettings.PlaylistDashboardFirewallAppliedRuleSchemaVersion == PlaylistDashboardFirewallGuard.RuleSchemaVersion)
@@ -1149,7 +1156,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        var (ok, error) = PlaylistDashboardFirewallGuard.ApplyAllowRule(desiredPort);
+        var (ok, error) = PlaylistDashboardFirewallGuard.ApplyAllowRule(desiredPort, PlaylistDashboardFirewallGuard.LiveRemoteInboundAllowRuleName);
         if (ok)
         {
             _persistedSettings.PlaylistDashboardFirewallAppliedForPort = desiredPort;
@@ -1158,7 +1165,35 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         }
         else
         {
-            StatusMessage = $"Não foi possível liberar a porta da dashboard de Playlist no Firewall: {error}";
+            StatusMessage = $"Não foi possível liberar a porta do controle remoto ao vivo no Firewall: {error}";
+        }
+    }
+
+    /// <summary>
+    /// Sprint Separação-Sistema-Player (2026-12-07): exporta o subconjunto de Configurações que o
+    /// `CartucheiraVideo.SystemHost` (Serviço do Windows, hospeda a Programação) precisa pra
+    /// funcionar sem a Cartucheira aberta — ver comentário de classe completo de
+    /// <see cref="SystemHostSettings"/>. Chamado toda vez que <see cref="ReapplyPlaylistDashboardSettings"/>
+    /// roda (construção e todo fechamento de Configurações) — o SystemHost observa este arquivo com
+    /// <c>FileSystemWatcher</c> e recarrega sozinho, nunca precisa de nenhum sinal explícito daqui
+    /// além de regravar o arquivo. Nunca lança (<see cref="SystemHostSettingsStore.Save"/> já é
+    /// defensivo) — só avisa no Status se a gravação falhar (ex.: sem permissão em %ProgramData%).
+    /// </summary>
+    private void ExportSystemHostSettings()
+    {
+        var snapshot = new SystemHostSettings
+        {
+            PlaylistRootFolder = _persistedSettings.Playlist.RootFolder,
+            DashboardPort = _persistedSettings.Playlist.DashboardPort,
+            VinhetasRootFolder = _persistedSettings.Cartridges.VinhetasFolderPath,
+            TrilhasRootFolder = _persistedSettings.Cartridges.TrilhasFolderPath,
+            GcFieldLayout = _persistedSettings.Gc.FieldLayout,
+            BackgroundArtPresets = _persistedSettings.BackgroundArtPresets,
+        };
+
+        if (!SystemHostSettingsStore.Save(snapshot))
+        {
+            StatusMessage = $"Não foi possível gravar a configuração compartilhada do Sistema em {SystemHostSettingsStore.DefaultFilePath} — a dashboard de Programação (SystemHost) pode ficar desatualizada até a próxima tentativa.";
         }
     }
 

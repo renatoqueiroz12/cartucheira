@@ -31,6 +31,19 @@
       e o LEIA-ME desta entrega).
     -->
     <PackageVersion Include="Vosk" Version="0.3.38" />
+
+    <!--
+      Sprint Separação-Sistema-Player (2026-12-07): única exceção à regra "zero pacote NuGet novo"
+      de projetos que também compilam/rodam no sandbox Linux (Core/Engine/Ndi/Infrastructure/Api/
+      Configuration) — o CartucheiraVideo.SystemHost é Windows-only por natureza (Serviço do
+      Windows, net8.0-windows), nunca ia rodar no sandbox mesmo sem o pacote, então a razão de evitar
+      NuGet (manter o sandbox buildável) não se aplica aqui. Microsoft.Extensions.Hosting.
+      WindowsServices é a forma oficial/mínima da própria Microsoft de rodar um
+      IHostedService/BackgroundService como Serviço do Windows (UseWindowsService()) — ver
+      Program.cs do SystemHost.
+    -->
+    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="8.0.0" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting.WindowsServices" Version="8.0.0" />
   </ItemGroup>
 
 </Project>

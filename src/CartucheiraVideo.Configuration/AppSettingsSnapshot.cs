@@ -122,16 +122,24 @@ public sealed class AppSettingsSnapshot
     public PlaylistSettingsSnapshot Playlist { get; set; } = new();
 
     /// <summary>
-    /// Versão do DESENHO da regra de Firewall da dashboard de Playlist
+    /// Versão do DESENHO da regra de Firewall do controle remoto ao vivo (Teleprompter/GC) aplicada
+    /// pela PRÓPRIA Cartucheira
     /// (<c>CartucheiraVideo.Infrastructure.Playlist.PlaylistDashboardFirewallGuard.RuleSchemaVersion</c>)
     /// pra qual a regra já foi aplicada com sucesso — mesmo princípio de
     /// <see cref="NdiFirewallGuardAppliedRuleSchemaVersion"/> (evita pedir UAC de novo à toa a cada
     /// abertura do programa, só reaplica quando a porta configurada ou o desenho da regra mudarem).
     /// Nulo até a primeira aplicação bem-sucedida.
+    ///
+    /// Sprint Separação-Sistema-Player (2026-12-07): até aqui rastreava a porta da dashboard de
+    /// Programação inteira (<see cref="PlaylistSettingsSnapshot.DashboardPort"/>); agora rastreia só
+    /// <see cref="PlaylistSettingsSnapshot.LiveRemotePort"/> — a regra da porta de Programação passou
+    /// a ser responsabilidade do `CartucheiraVideo.SystemHost` (Serviço do Windows novo), aplicada
+    /// com <c>requiresElevation: false</c> (sem precisar de nenhum rastro aqui, já que o Serviço não
+    /// pede UAC nenhum pra reaplicar).
     /// </summary>
     public int? PlaylistDashboardFirewallAppliedRuleSchemaVersion { get; set; }
 
-    /// <summary>Porta pra qual <see cref="PlaylistDashboardFirewallAppliedRuleSchemaVersion"/> foi gravado — junto com ele, decide se a regra precisa ser reaplicada (porta mudou desde a última vez que funcionou).</summary>
+    /// <summary>Porta pra qual <see cref="PlaylistDashboardFirewallAppliedRuleSchemaVersion"/> foi gravado — junto com ele, decide se a regra precisa ser reaplicada (porta mudou desde a última vez que funcionou). Sprint Separação-Sistema-Player (2026-12-07): agora é sempre <see cref="PlaylistSettingsSnapshot.LiveRemotePort"/> (ou nulo, Cartucheira sem o controle remoto ao vivo nenhum pra liberar — nunca acontece hoje, já que esse módulo não depende de pasta raiz nenhuma configurada, só existe por existir o processo).</summary>
     public int? PlaylistDashboardFirewallAppliedForPort { get; set; }
 
     /// <summary>Configuração do módulo Teleprompter (tela de saída, espelhamento, microfone, Deck fonte) — Sprint Teleprompter (2026-11-16). Ver <see cref="TeleprompterSettingsSnapshot"/>.</summary>

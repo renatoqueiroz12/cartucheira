@@ -34,6 +34,19 @@ jobs:
           -p:PublishSingleFile=false
           -o publish
 
+      # Sprint Separação-Sistema-Player (2026-12-07): segundo publish, do Serviço do Windows novo
+      # (CartucheiraVideo.SystemHost) numa pasta de saída separada — installer.iss copia esta pasta
+      # pra dentro de "{app}\SystemHost" e registra o Serviço a partir de lá (ver [Run]/[UninstallRun]).
+      - name: Publicar o SystemHost (Serviço do Windows da Programação, self-contained)
+        run: >
+          dotnet publish
+          src/CartucheiraVideo.SystemHost/CartucheiraVideo.SystemHost.csproj
+          -c Release
+          -r win-x64
+          --self-contained true
+          -p:PublishSingleFile=false
+          -o publish-systemhost
+
       - name: Instalar o Inno Setup
         run: choco install innosetup -y
         shell: pwsh

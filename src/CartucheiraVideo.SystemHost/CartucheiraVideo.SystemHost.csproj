@@ -1,0 +1,58 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Sprint Separação-Sistema-Player (2026-12-07, pedido do usuário "precisaria dividir esse
+    software [...] ter o sistema rodando independente da cartucheira, e a cartucheira e o acesso web
+    acessam o sistema"): 8º projeto da solução, o primeiro que roda como Serviço do Windows em vez de
+    processo interativo. Hospeda só a Programação (login/usuários/Playlist de vídeo/Vinhetas/
+    Trilhas) — ver arquitetura/separacao-sistema-roteiro.md pro roteiro completo e o comentário de
+    classe de SystemDashboardCoordinator.cs pra qual rota foi portada de onde.
+
+    OutputType Exe (não WinExe) de propósito: um Serviço do Windows não tem janela nenhuma, mesmo
+    princípio do projeto Api (console/sem UI) — UseWindowsService() (Program.cs) é quem faz este
+    .exe se comportar como Serviço quando iniciado pelo SCM (Service Control Manager) e como um
+    console comum normal quando rodado direto (útil pra testar sem instalar o Serviço de verdade).
+    TargetFramework net8.0 puro (não net8.0-windows): UseWindowsService() funciona em net8.0 comum
+    (só detecta em tempo de execução se está rodando como Serviço ou não) — não precisa de nenhuma
+    API Windows-specific (WPF/WinForms) que exigiria o TFM -windows, igual ao projeto Api.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <AssemblyName>CartucheiraVideo.SystemHost</AssemblyName>
+    <RootNamespace>CartucheiraVideo.SystemHost</RootNamespace>
+    <UserSecretsId>dotnet-CartucheiraVideo.SystemHost</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CartucheiraVideo.Core\CartucheiraVideo.Core.csproj" />
+    <ProjectReference Include="..\CartucheiraVideo.Configuration\CartucheiraVideo.Configuration.csproj" />
+    <ProjectReference Include="..\CartucheiraVideo.Infrastructure\CartucheiraVideo.Infrastructure.csproj" />
+    <ProjectReference Include="..\CartucheiraVideo.Api\CartucheiraVideo.Api.csproj" />
+  </ItemGroup>
+
+  <!--
+    Mesmo truque exato da Presentation (ver comentário lá, Sprint Playlist-Dashboard 2026-11-14): a
+    página web (Api/PlaylistDashboard/wwwroot) precisa existir fisicamente do LADO DE FORA no
+    diretório de saída de quem produz o .exe de verdade — agora são DOIS executáveis fazendo essa
+    cópia (Presentation pra porta de Teleprompter/GC, SystemHost pra porta de Programação), mesmo
+    nome de pasta ("PlaylistDashboardWebRoot") porque é o que PlaylistDashboardHost/
+    PlaylistDashboardCoordinator/SystemDashboardCoordinator esperam encontrar ao lado do próprio
+    executável (AppContext.BaseDirectory).
+  -->
+  <ItemGroup>
+    <None Include="..\CartucheiraVideo.Api\PlaylistDashboard\wwwroot\**\*.*">
+      <Link>PlaylistDashboardWebRoot\%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+  <!-- Sem Version aqui de proposito: o projeto usa gerenciamento central de pacotes (Directory.Packages.props na raiz). Ver comentário lá sobre esta ser a única exceção à regra de "zero pacote novo". -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" />
+  </ItemGroup>
+
+</Project>

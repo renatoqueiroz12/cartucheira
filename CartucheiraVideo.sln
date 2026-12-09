@@ -19,6 +19,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CartucheiraVideo.Infrastruc
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CartucheiraVideo.Api", "src\CartucheiraVideo.Api\CartucheiraVideo.Api.csproj", "{A7B8C9D0-0007-4A11-9C11-000000000001}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CartucheiraVideo.SystemHost", "src\CartucheiraVideo.SystemHost\CartucheiraVideo.SystemHost.csproj", "{B8C9D0E1-0008-4A11-9C11-000000000001}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -56,6 +58,10 @@ Global
 		{A7B8C9D0-0007-4A11-9C11-000000000001}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{A7B8C9D0-0007-4A11-9C11-000000000001}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{A7B8C9D0-0007-4A11-9C11-000000000001}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B8C9D0E1-0008-4A11-9C11-000000000001}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B8C9D0E1-0008-4A11-9C11-000000000001}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B8C9D0E1-0008-4A11-9C11-000000000001}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B8C9D0E1-0008-4A11-9C11-000000000001}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{B2C3D4E5-0002-4A11-9C11-000000000001} = {D3684828-C29F-48CE-BB2E-83156EC9F3FA}
@@ -65,5 +71,6 @@ Global
 		{E5F6A7B8-0005-4A11-9C11-000000000001} = {D3684828-C29F-48CE-BB2E-83156EC9F3FA}
 		{F6A7B8C9-0006-4A11-9C11-000000000001} = {D3684828-C29F-48CE-BB2E-83156EC9F3FA}
 		{A7B8C9D0-0007-4A11-9C11-000000000001} = {D3684828-C29F-48CE-BB2E-83156EC9F3FA}
+		{B8C9D0E1-0008-4A11-9C11-000000000001} = {D3684828-C29F-48CE-BB2E-83156EC9F3FA}
 	EndGlobalSection
 EndGlobal

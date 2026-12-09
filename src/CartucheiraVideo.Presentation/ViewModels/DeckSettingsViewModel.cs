@@ -612,6 +612,11 @@ public sealed class DeckSettingsViewModel : ViewModelBase
     /// Windows é diferente do que aparece no software"). Vale nos dois ramos (layout puxado e
     /// fallback live) — o fallback antigo tinha a MESMA renumeração por índice, só menos visível
     /// porque o usuário tinha acabado de testar o Pull.
+    ///
+    /// Sprint Telas-Central-Unica (2026-12-09): a lista de monitores em si (quais existem, rótulo,
+    /// conectado ou não) deixou de ser montada aqui — vem de <see cref="ScreenLayoutSettingsViewModel.ResolveCurrentEntries"/>,
+    /// a MESMA fonte que <c>TeleprompterSettingsViewModel</c> agora também consulta, pra nunca mais os
+    /// dois divergirem sobre o que está conectado/qual é o identificador certo.
     /// </summary>
     private IEnumerable<ScreenOptionViewModel> BuildAvailableScreens(IEnumerable<string> persistedDeviceNames)
     {
@@ -619,32 +624,13 @@ public sealed class DeckSettingsViewModel : ViewModelBase
         var detectedNames = new HashSet<string>();
         var result = new List<ScreenOptionViewModel>();
         var operatorDeviceNames = DeckViewModel.GetOperatorScreenDeviceNames();
+        var resolved = _screenLayout.ResolveCurrentEntries();
         var liveDeviceNames = new HashSet<string>(System.Windows.Forms.Screen.AllScreens.Select(MonitorResolver.GetStableId));
 
-        if (_screenLayout.HasPulledLayout)
+        foreach (var entry in resolved)
         {
-            foreach (var entry in _screenLayout.Entries)
-            {
-                detectedNames.Add(entry.DeviceName);
-                var isConnected = liveDeviceNames.Contains(entry.DeviceName);
-                var label = entry.WindowsDisplayNumber is int number
-                    ? $"Tela {number} — {entry.Width}x{entry.Height} em ({entry.X},{entry.Y})"
-                    : $"{entry.Width}x{entry.Height} em ({entry.X},{entry.Y})";
-                result.Add(new ScreenOptionViewModel(entry.DeviceName, label, persisted.Contains(entry.DeviceName), isCurrentlyConnected: isConnected, isOperatorScreen: operatorDeviceNames.Contains(entry.DeviceName)));
-            }
-        }
-        else
-        {
-            foreach (var screen in System.Windows.Forms.Screen.AllScreens)
-            {
-                var stableId = MonitorResolver.GetStableId(screen);
-                detectedNames.Add(stableId);
-                var displayNumber = MonitorResolver.TryGetWindowsDisplayNumber(screen);
-                var label = displayNumber is int number
-                    ? $"Tela {number} — {screen.Bounds.Width}x{screen.Bounds.Height} em ({screen.Bounds.X},{screen.Bounds.Y})"
-                    : $"{screen.Bounds.Width}x{screen.Bounds.Height} em ({screen.Bounds.X},{screen.Bounds.Y})";
-                result.Add(new ScreenOptionViewModel(stableId, label, persisted.Contains(stableId), isCurrentlyConnected: true, isOperatorScreen: operatorDeviceNames.Contains(stableId)));
-            }
+            detectedNames.Add(entry.StableId);
+            result.Add(new ScreenOptionViewModel(entry.StableId, entry.Label, persisted.Contains(entry.StableId), isCurrentlyConnected: entry.IsConnected, isOperatorScreen: operatorDeviceNames.Contains(entry.StableId)));
         }
 
         foreach (var deviceName in persisted)

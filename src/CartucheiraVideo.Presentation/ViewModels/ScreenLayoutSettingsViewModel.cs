@@ -135,4 +135,63 @@ public sealed class ScreenLayoutSettingsViewModel : ViewModelBase
             })
             .ToList();
     }
+
+    /// <summary>
+    /// Sprint Telas-Central-Unica (2026-12-09): FONTE ÚNICA da lista "quais monitores existem agora,
+    /// em que ordem, com qual rótulo Tela N" — antes desta sprint, <c>DeckSettingsViewModel.BuildAvailableScreens</c>
+    /// e <c>TeleprompterSettingsViewModel</c> tinham cada um sua PRÓPRIA cópia desta lógica (o Deck
+    /// reagia a <see cref="Entries"/>/<see cref="HasPulledLayout"/>; o Teleprompter nem sequer conhecia
+    /// esta ViewModel — fazia sua própria consulta a <c>Screen.AllScreens</c> uma única vez, na
+    /// construção, nunca mais atualizada). Isso permitia os dois discordarem sobre o que está
+    /// conectado/qual é o identificador certo — motivo real, junto com dado antigo não migrado (ver
+    /// <see cref="AppSettingsSnapshot.ScreenIdentitySchemaVersion"/>), do usuário relatar "salvo a tela
+    /// no teleprompter, ele perde a configuração da tela dos decks": o Teleprompter podia estar
+    /// mostrando uma lista completamente desatualizada/divergente da dos Decks, já que não existia
+    /// NENHUM elo entre as duas.
+    ///
+    /// Agora tanto <c>DeckSettingsViewModel</c> quanto <c>TeleprompterSettingsViewModel</c> chamam este
+    /// método (e os dois se inscrevem em <see cref="Entries"/>.CollectionChanged pra remontar quando
+    /// qualquer Deck clicar em "Puxar") — mesma regra HasPulledLayout-ou-live-direto de sempre, só que
+    /// escrita uma vez só.
+    /// </summary>
+    public IReadOnlyList<ResolvedScreenEntry> ResolveCurrentEntries()
+    {
+        var liveDeviceNames = new HashSet<string>(System.Windows.Forms.Screen.AllScreens.Select(MonitorResolver.GetStableId));
+        var result = new List<ResolvedScreenEntry>();
+
+        if (HasPulledLayout)
+        {
+            foreach (var entry in Entries)
+            {
+                var isConnected = liveDeviceNames.Contains(entry.DeviceName);
+                var label = entry.WindowsDisplayNumber is int number
+                    ? $"Tela {number} — {entry.Width}x{entry.Height} em ({entry.X},{entry.Y})"
+                    : $"{entry.Width}x{entry.Height} em ({entry.X},{entry.Y})";
+                result.Add(new ResolvedScreenEntry(entry.DeviceName, label, isConnected));
+            }
+        }
+        else
+        {
+            foreach (var screen in System.Windows.Forms.Screen.AllScreens)
+            {
+                var stableId = MonitorResolver.GetStableId(screen);
+                var displayNumber = MonitorResolver.TryGetWindowsDisplayNumber(screen);
+                var label = displayNumber is int number
+                    ? $"Tela {number} — {screen.Bounds.Width}x{screen.Bounds.Height} em ({screen.Bounds.X},{screen.Bounds.Y})"
+                    : $"{screen.Bounds.Width}x{screen.Bounds.Height} em ({screen.Bounds.X},{screen.Bounds.Y})";
+                result.Add(new ResolvedScreenEntry(stableId, label, IsConnected: true));
+            }
+        }
+
+        return result;
+    }
 }
+
+/// <summary>
+/// Uma linha resolvida de <see cref="ScreenLayoutSettingsViewModel.ResolveCurrentEntries"/> —
+/// <paramref name="StableId"/> é sempre <see cref="MonitorResolver.GetStableId"/> (nunca <c>Screen.DeviceName</c>
+/// cru), <paramref name="Label"/> já vem pronto pra exibir ("Tela N — WxH em (X,Y)"), <paramref name="IsConnected"/>
+/// indica se este monitor está ligado/detectável AGORA (sempre verdadeiro no ramo sem layout fixo —
+/// ali a lista JÁ É a consulta ao vivo).
+/// </summary>
+public sealed record ResolvedScreenEntry(string StableId, string Label, bool IsConnected);

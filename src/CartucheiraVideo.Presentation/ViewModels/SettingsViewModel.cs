@@ -119,7 +119,9 @@ public sealed class SettingsViewModel : ViewModelBase
         PlaylistSettings = new PlaylistSettingsViewModel(currentSnapshot);
 
         // Sprint Teleprompter (2026-11-16): mesmo padrão simples de PlaylistSettings acima.
-        TeleprompterSettings = new TeleprompterSettingsViewModel(currentSnapshot);
+        // Sprint Telas-Central-Unica (2026-12-09): agora também recebe ScreenLayoutSettings (MESMA
+        // instância dos dois Decks) — ver comentário de classe em TeleprompterSettingsViewModel.
+        TeleprompterSettings = new TeleprompterSettingsViewModel(currentSnapshot, ScreenLayoutSettings);
 
         // Sprint GC (2026-11-17): mesmo padrão simples de TeleprompterSettings acima.
         GcSettings = new GcSettingsViewModel(currentSnapshot);

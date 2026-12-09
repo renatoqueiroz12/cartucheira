@@ -160,4 +160,29 @@ public sealed class AppSettingsSnapshot
     /// <see cref="ScreenLayoutEntrySnapshot"/> pro porquê completo desta sprint.
     /// </summary>
     public List<ScreenLayoutEntrySnapshot> ScreenLayout { get; set; } = new();
+
+    /// <summary>
+    /// Sprint Telas-Central-Unica (2026-12-09): versão do ESQUEMA de identificação de monitor usado
+    /// pra gravar <see cref="ScreenLayout"/>, <see cref="DeckSettingsSnapshot.ScreenOutputDeviceNames"/>
+    /// (DeckA/DeckB) e <see cref="TeleprompterSettingsSnapshot.ScreenOutputDeviceName"/>. 0 (padrão,
+    /// inclusive pra qualquer <c>settings.json</c> de antes desta sprint) = esquema antigo, gravado com
+    /// <c>Screen.DeviceName</c> cru (<c>\\.\DISPLAYn</c>) — provado INSTÁVEL em teste real (Windows
+    /// pode reatribuir o número de TODOS os monitores ativos ao ligar/desligar fisicamente uma TV, não
+    /// só acrescentar um novo índice). 1 = esquema novo (<see cref="MonitorResolver.GetStableId"/>,
+    /// Sprint Telas-ID-Estável).
+    ///
+    /// Por que uma versão explícita em vez de tentar adivinhar o formato de cada string salva: uma
+    /// string em formato "cru" pode ser HOJE um fallback honesto do esquema novo (quando
+    /// <c>MonitorIdentity.TryGetStableId</c> não consegue resolver um monitor específico), não
+    /// necessariamente sobra do esquema antigo — não dá pra diferenciar os dois casos só pelo formato
+    /// da string. Por isso <c>MainViewModel</c> (logo depois de <c>_settingsStore.Load()</c>) confere
+    /// esta versão ANTES de qualquer ViewModel ser construída a partir do snapshot: se for menor que 1,
+    /// zera de uma vez só (<see cref="ScreenLayout"/> + as duas listas de Deck + a seleção do
+    /// Teleprompter), grava a versão 1 e já persiste no disco na hora — um reset limpo, único, visível
+    /// (mensagem de status clara), em vez da tela Telas/Teleprompter mostrar uma mistura confusa de
+    /// linhas "não detectada agora" fantasmas (seleção antiga preservada só pra aparentar continuar
+    /// marcada, sem bater com nenhum monitor vivo) que o usuário relatou como "continua tudo igual,
+    /// perdidaço" depois da primeira tentativa de correção (v1.0.117).
+    /// </summary>
+    public int ScreenIdentitySchemaVersion { get; set; }
 }

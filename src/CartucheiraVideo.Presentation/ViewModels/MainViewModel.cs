@@ -177,6 +177,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         // e abrir o programa de novo.
         _settingsStore = new SettingsStore();
         _persistedSettings = _settingsStore.Load();
+        MigrateScreenIdentitySchemaIfNeeded(_persistedSettings, _settingsStore);
 
         // Fix pós-entrega da Sprint NDI-Firewall-Livewire (v1.0.26, 2026-09-13, mesmo dia da
         // v1.0.25): estas duas chamadas MOVIDAS pra ANTES de criar qualquer DeckViewModel — na
@@ -337,6 +338,62 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
+    /// Guarda o aviso de migração de telas (ver <see cref="MigrateScreenIdentitySchemaIfNeeded"/>) pra
+    /// ser exibido só no fim de <see cref="InitializeAfterMainWindowShown"/> — se fosse exibido direto
+    /// no construtor (via <c>SetStatus</c>), as várias chamadas de <c>StatusMessage = ...</c> que ainda
+    /// rodam depois dele no mesmo construtor (API externa, UDP, etc.) o sobrescreveriam antes da
+    /// janela principal sequer aparecer, e o operador nunca chegaria a ver o aviso.
+    /// </summary>
+    private string? _pendingScreenIdentityMigrationNotice;
+
+    /// <summary>
+    /// Sprint Telas-Central-Unica (2026-12-09): roda uma única vez, logo depois de <c>_settingsStore.Load()</c>
+    /// no construtor — ANTES de qualquer <c>DeckSettingsViewModel</c>/<c>TeleprompterSettingsViewModel</c>/
+    /// <c>ScreenLayoutSettingsViewModel</c> ser construída a partir do snapshot carregado. Ver comentário
+    /// completo em <see cref="AppSettingsSnapshot.ScreenIdentitySchemaVersion"/> pro porquê de um reset
+    /// explícito (em vez de tentar preservar/adivinhar a seleção antiga por formato de string): motivado
+    /// pelo usuário relatar, depois de testar a v1.0.117 (que trocou o identificador de monitor pro
+    /// esquema estável novo, mas não migrou dado nenhum já salvo), que a configuração de Telas/
+    /// Teleprompter "continua tudo igual, perdidaço" — causa raiz: o layout/seleções salvos antes desta
+    /// sprint continuavam no formato antigo (<c>Screen.DeviceName</c> cru), que nunca mais bate com o
+    /// que o esquema novo produz, então toda linha aparecia como "não detectada agora" (mesmo com o
+    /// monitor fisicamente ligado) — uma mistura confusa de linhas fantasma em vez de um estado limpo.
+    /// </summary>
+    private void MigrateScreenIdentitySchemaIfNeeded(AppSettingsSnapshot snapshot, SettingsStore store)
+    {
+        const int currentSchemaVersion = 1;
+        if (snapshot.ScreenIdentitySchemaVersion >= currentSchemaVersion)
+        {
+            return;
+        }
+
+        var hadAnyScreenConfig = snapshot.ScreenLayout.Count > 0
+            || snapshot.DeckA.ScreenOutputDeviceNames.Count > 0
+            || snapshot.DeckB.ScreenOutputDeviceNames.Count > 0
+            || !string.IsNullOrEmpty(snapshot.Teleprompter.ScreenOutputDeviceName);
+
+        snapshot.ScreenLayout.Clear();
+        snapshot.DeckA.ScreenOutputDeviceNames.Clear();
+        snapshot.DeckB.ScreenOutputDeviceNames.Clear();
+        snapshot.Teleprompter.ScreenOutputDeviceName = null;
+        snapshot.ScreenIdentitySchemaVersion = currentSchemaVersion;
+
+        // Persiste já, na hora — não espera o operador clicar em Salvar — pra o reset não correr o
+        // risco de ser "ressuscitado" de volta no disco (formato antigo, instável) por um Salvar global
+        // feito nesta mesma sessão antes do reset ter sido gravado.
+        store.Save(snapshot);
+
+        if (hadAnyScreenConfig)
+        {
+            _pendingScreenIdentityMigrationNotice =
+                "Esta atualização corrigiu a identificação de monitores (desligar/religar uma TV não " +
+                "perde mais o layout) — por isso a configuração de Telas dos Decks e do Teleprompter foi " +
+                "reiniciada UMA VEZ. Abra Configurações, clique em \"Puxar configuração do Windows\" (aba " +
+                "Telas de qualquer Deck) e marque de novo as telas de cada Deck e do Teleprompter.";
+        }
+    }
+
+    /// <summary>
     /// Fix v1.0.54 (2026-11-11): chamado por <c>App.OnStartup</c> logo DEPOIS de
     /// <c>mainWindow.Show()</c> — nunca de dentro deste construtor. Faz a primeira avaliação de
     /// Telas/Arte de Fundo dos dois Decks, mesmo papel que <see cref="DeckViewModel.RefreshScreenOutputs"/>/
@@ -368,6 +425,14 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         // checagem de "nunca abrir no monitor do operador" (ver TeleprompterViewModel.RefreshWindow)
         // só funciona depois da MainWindow já estar em Application.Current.Windows.
         _teleprompter.ApplySettings(_persistedSettings.Teleprompter);
+
+        // Sprint Telas-Central-Unica (2026-12-09): último passo de propósito — ver comentário completo
+        // em _pendingScreenIdentityMigrationNotice pro motivo de não exibir isto direto no construtor.
+        if (_pendingScreenIdentityMigrationNotice is { } notice)
+        {
+            SetStatus(notice);
+            _pendingScreenIdentityMigrationNotice = null;
+        }
     }
 
     public string Title => "Cartucheira Vídeo";
@@ -382,7 +447,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// arquitetura/versao-atual.md (doc do projeto) pro numero mais recente entregue, fonte de
     /// verdade entre sessoes.
     /// </summary>
-    public string VersionLabel => "v1.0.117";
+    public string VersionLabel => "v1.0.118";
 
     public DeckViewModel DeckA { get; }
 

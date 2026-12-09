@@ -23,7 +23,13 @@ public partial class ScreenOutputWindow : Window
         DeviceName = deviceName;
     }
 
-    /// <summary>Identificador estável do monitor Windows (<c>System.Windows.Forms.Screen.DeviceName</c>) que esta janela ocupa — usado por <c>DeckViewModel.RefreshScreenOutputs</c> pra saber qual janela já existe pra qual monitor.</summary>
+    /// <summary>
+    /// Identificador estável do monitor que esta janela ocupa — usado por
+    /// <c>DeckViewModel.RefreshScreenOutputs</c> pra saber qual janela já existe pra qual monitor.
+    /// Sprint Telas-ID-Estável (2026-12-09): passou a ser <c>MonitorResolver.GetStableId</c> (amarrado
+    /// ao monitor físico/porta), não mais o <c>Screen.DeviceName</c> cru (<c>\\.\DISPLAYn</c>, que o
+    /// Windows pode reatribuir quando o conjunto de monitores ativos muda).
+    /// </summary>
     public string DeviceName { get; }
 
     /// <summary>

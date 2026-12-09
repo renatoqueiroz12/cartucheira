@@ -53,7 +53,7 @@ public sealed class TeleprompterSettingsViewModel : ViewModelBase
     /// <summary>Opções do combo "Tela de saída" — "Nenhuma" (Value nulo, fica sem janela de Teleprompter nenhuma) no topo + uma por monitor detectado agora, mesmo padrão de combo "Nenhuma"/escolha explícita já usado por <see cref="BackgroundArtSettingsViewModel.ActiveOptions"/>.</summary>
     public IReadOnlyList<ComboOption<string?>> ScreenOptions { get; }
 
-    /// <summary><c>System.Windows.Forms.Screen.DeviceName</c> da tela escolhida pro Teleprompter, ou nulo = nenhuma (sem janela de saída).</summary>
+    /// <summary><c>MonitorResolver.GetStableId</c> (Sprint Telas-ID-Estável, 2026-12-09 — antes era <c>Screen.DeviceName</c> cru) da tela escolhida pro Teleprompter, ou nulo = nenhuma (sem janela de saída).</summary>
     public string? SelectedScreenDeviceName
     {
         get => _selectedScreenDeviceName;
@@ -138,6 +138,15 @@ public sealed class TeleprompterSettingsViewModel : ViewModelBase
         teleprompter.NdiChannelName = string.IsNullOrWhiteSpace(NdiChannelName) ? null : NdiChannelName.Trim();
     }
 
+    /// <summary>
+    /// Sprint Telas-ID-Estável (2026-12-09): <c>Value</c> passou a ser <see cref="MonitorResolver.GetStableId"/>
+    /// (não mais <c>Screen.DeviceName</c> cru) — mesma causa raiz/correção de
+    /// <c>DeckSettingsViewModel.BuildAvailableScreens</c>: o usuário relatou que o Teleprompter "não
+    /// encontra" o monitor configurado depois de desligar/religar uma TV, porque o <c>\\.\DISPLAYn</c>
+    /// salvo deixava de bater com o monitor físico certo. O rótulo "Tela N" também passou a usar o
+    /// número que o PRÓPRIO Windows atribui (<see cref="MonitorResolver.TryGetWindowsDisplayNumber"/>),
+    /// não mais o índice de detecção.
+    /// </summary>
     private static List<ComboOption<string?>> BuildScreenOptions(string? persistedDeviceName)
     {
         var options = new List<ComboOption<string?>>
@@ -146,16 +155,15 @@ public sealed class TeleprompterSettingsViewModel : ViewModelBase
         };
 
         var detectedNames = new HashSet<string>();
-        var detectedScreens = System.Windows.Forms.Screen.AllScreens;
-        for (var i = 0; i < detectedScreens.Length; i++)
+        foreach (var screen in System.Windows.Forms.Screen.AllScreens)
         {
-            var screen = detectedScreens[i];
-            detectedNames.Add(screen.DeviceName);
-            options.Add(new ComboOption<string?>
-            {
-                Value = screen.DeviceName,
-                Label = $"Tela {i + 1} — {screen.Bounds.Width}x{screen.Bounds.Height} em ({screen.Bounds.X},{screen.Bounds.Y})"
-            });
+            var stableId = MonitorResolver.GetStableId(screen);
+            detectedNames.Add(stableId);
+            var displayNumber = MonitorResolver.TryGetWindowsDisplayNumber(screen);
+            var label = displayNumber is int number
+                ? $"Tela {number} — {screen.Bounds.Width}x{screen.Bounds.Height} em ({screen.Bounds.X},{screen.Bounds.Y})"
+                : $"{screen.Bounds.Width}x{screen.Bounds.Height} em ({screen.Bounds.X},{screen.Bounds.Y})";
+            options.Add(new ComboOption<string?> { Value = stableId, Label = label });
         }
 
         if (!string.IsNullOrEmpty(persistedDeviceName) && !detectedNames.Contains(persistedDeviceName))

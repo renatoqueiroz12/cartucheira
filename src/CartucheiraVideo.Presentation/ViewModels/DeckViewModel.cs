@@ -1654,12 +1654,20 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
     /// <see cref="ScreenOptionViewModel.IsCurrentlyConnected"/> pra onde isso é mostrado ao operador.
     /// Seguro chamar a qualquer momento: só fecha as janelas que deixaram de fazer sentido e só
     /// abre as que faltam, nunca fecha/reabre tudo à toa.
+    ///
+    /// Sprint Telas-ID-Estável (2026-12-09): a comparação contra os monitores ao vivo deixou de ser
+    /// por <c>Screen.DeviceName</c> cru — agora usa <see cref="MonitorResolver.GetStableId"/> (e
+    /// <see cref="ScreenOutputWindow.DeviceName"/> passa a guardar esse mesmo identificador estável,
+    /// não mais o <c>\\.\DISPLAYn</c>). Causa raiz corrigida: o usuário relatou que até a tela
+    /// PRINCIPAL (nunca desligada) "se perdia inteira" ao desligar outra TV — o Windows pode
+    /// reatribuir <c>\\.\DISPLAYn</c> de TODOS os monitores ativos quando o conjunto muda, não só
+    /// anexar um índice novo no fim.
     /// </summary>
     public void RefreshScreenOutputs()
     {
-        var desiredDeviceNames = DomainDeck.SendToScreens
-            ? new HashSet<string>(DomainDeck.ScreenOutputDeviceNames)
-            : new HashSet<string>();
+        var desiredStableIds = DomainDeck.SendToScreens
+            ? new HashSet<string>(DomainDeck.ScreenOutputDeviceNames, StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         // Incidente real (2026-11-11): o usuário marcou, sem perceber, o MESMO monitor onde roda a
         // janela principal da Cartucheira como uma "Tela" de saída — a ScreenOutputWindow (sem
@@ -1671,14 +1679,19 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
         // SettingsWindow etc.) — essa checagem roda aqui, no ponto único que de fato abre as
         // janelas, então vale tanto pra seleção feita antes desta sprint existir (configuração
         // antiga/editada à mão) quanto pra qualquer seleção futura.
-        var operatorDeviceNames = GetOperatorScreenDeviceNames();
+        var operatorStableIds = GetOperatorScreenDeviceNames();
 
-        var targetScreens = System.Windows.Forms.Screen.AllScreens
-            .Where(s => desiredDeviceNames.Contains(s.DeviceName) && !operatorDeviceNames.Contains(s.DeviceName))
+        var liveScreens = System.Windows.Forms.Screen.AllScreens
+            .Select(s => (Screen: s, StableId: MonitorResolver.GetStableId(s)))
             .ToList();
-        var targetDeviceNames = new HashSet<string>(targetScreens.Select(s => s.DeviceName));
 
-        var skippedForSafety = desiredDeviceNames.Intersect(operatorDeviceNames).Any();
+        var targetScreens = liveScreens
+            .Where(t => desiredStableIds.Contains(t.StableId) && !operatorStableIds.Contains(t.StableId))
+            .Select(t => t.Screen)
+            .ToList();
+        var targetStableIds = new HashSet<string>(targetScreens.Select(MonitorResolver.GetStableId), StringComparer.OrdinalIgnoreCase);
+
+        var skippedForSafety = desiredStableIds.Intersect(operatorStableIds).Any();
         if (skippedForSafety)
         {
             _onStatus("Aviso: uma tela marcada em \"Telas\" não foi aberta porque é a mesma tela onde a Cartucheira está sendo usada agora — isso evita travar sua tela. Desmarque essa tela em Configurações, ou use-a só em outro monitor.");
@@ -1687,7 +1700,7 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
         for (var i = _screenOutputWindows.Count - 1; i >= 0; i--)
         {
             var window = _screenOutputWindows[i];
-            if (!targetDeviceNames.Contains(window.DeviceName))
+            if (!targetStableIds.Contains(window.DeviceName))
             {
                 _screenOutputWindows.RemoveAt(i);
                 window.Close();
@@ -1700,16 +1713,17 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
         }
 
         var bitmap = EnsureScreenOutputBitmap();
-        var alreadyOpenDeviceNames = new HashSet<string>(_screenOutputWindows.Select(w => w.DeviceName));
+        var alreadyOpenStableIds = new HashSet<string>(_screenOutputWindows.Select(w => w.DeviceName), StringComparer.OrdinalIgnoreCase);
 
         foreach (var screen in targetScreens)
         {
-            if (alreadyOpenDeviceNames.Contains(screen.DeviceName))
+            var stableId = MonitorResolver.GetStableId(screen);
+            if (alreadyOpenStableIds.Contains(stableId))
             {
                 continue;
             }
 
-            var window = new ScreenOutputWindow(screen.DeviceName);
+            var window = new ScreenOutputWindow(stableId);
             window.SetSource(bitmap);
             window.PositionOnScreen(screen);
             // Fix v1.0.56 (2026-11-11): a antiga rede de segurança daqui (PreviewKeyDown desta
@@ -1793,12 +1807,13 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
-    /// Nomes de dispositivo (<see cref="System.Windows.Forms.Screen.DeviceName"/>) de todo monitor
-    /// que hospeda AGORA alguma janela de verdade da própria Cartucheira (MainWindow, SettingsWindow,
-    /// diálogos etc.) — nunca as próprias <see cref="ScreenOutputWindow"/> (seria sempre verdade e
-    /// anularia a checagem). Falha honesta: qualquer problema ao resolver a tela de uma janela
-    /// específica apenas ignora aquela janela, nunca derruba o <see cref="RefreshScreenOutputs"/>
-    /// inteiro.
+    /// Identificadores ESTÁVEIS (<see cref="MonitorResolver.GetStableId"/>, Sprint Telas-ID-Estável
+    /// 2026-12-09 — antes desta sprint era <see cref="System.Windows.Forms.Screen.DeviceName"/> cru)
+    /// de todo monitor que hospeda AGORA alguma janela de verdade da própria Cartucheira (MainWindow,
+    /// SettingsWindow, diálogos etc.) — nunca as próprias <see cref="ScreenOutputWindow"/> (seria
+    /// sempre verdade e anularia a checagem). Falha honesta: qualquer problema ao resolver a tela de
+    /// uma janela específica apenas ignora aquela janela, nunca derruba o
+    /// <see cref="RefreshScreenOutputs"/> inteiro.
     ///
     /// Fix v1.0.57 (2026-11-11): visibilidade elevada de <c>private</c> pra <c>internal</c> —
     /// incidente real: o usuário confundiu "Tela 1"/"Tela 2" na aba Configurações com a ordem
@@ -1834,7 +1849,7 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
                 }
 
                 var screen = System.Windows.Forms.Screen.FromHandle(handle);
-                result.Add(screen.DeviceName);
+                result.Add(MonitorResolver.GetStableId(screen));
             }
             catch (Exception)
             {

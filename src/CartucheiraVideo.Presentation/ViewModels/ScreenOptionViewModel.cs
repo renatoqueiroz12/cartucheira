@@ -10,12 +10,17 @@ namespace CartucheiraVideo.Presentation.ViewModels;
 /// <see cref="BackgroundArtItemViewModel"/>).
 ///
 /// <see cref="DeviceName"/> é o identificador estável que vai pro disco
-/// (<c>Core.Deck.ScreenOutputDeviceNames</c>) — algo como <c>"\\.\DISPLAY2"</c>, que o Windows
-/// reatribui ao mesmo conector físico entre reinicializações. <see cref="IsCurrentlyConnected"/>
-/// existe pra "falha honesta": se o operador tinha escolhido um monitor que agora está desconectado
-/// (placa desligada, cabo tirado), a escolha continua salva e marcada, mas a linha mostra um aviso em
-/// vez de fingir que está tudo bem — ver <see cref="DeckSettingsViewModel"/> pra como a lista é
-/// montada combinando os monitores detectados agora com a seleção persistida.
+/// (<c>Core.Deck.ScreenOutputDeviceNames</c>). Sprint Telas-ID-Estável (2026-12-09): deixou de ser o
+/// <c>Screen.DeviceName</c> cru (algo como <c>"\\.\DISPLAY2"</c>) — incidente real em produção
+/// provou que o Windows pode reatribuir esse índice pra TODOS os monitores ativos quando um deles
+/// liga/desliga (não é garantido "o mesmo conector físico entre reinicializações" como este
+/// comentário dizia antes). Agora é <c>MonitorResolver.GetStableId</c> — o caminho de interface do
+/// monitor físico quando a API Win32 consegue resolver, caindo pro <c>Screen.DeviceName</c> só como
+/// último recurso honesto. <see cref="IsCurrentlyConnected"/> existe pra "falha honesta": se o
+/// operador tinha escolhido um monitor que agora está desconectado (placa desligada, cabo tirado), a
+/// escolha continua salva e marcada, mas a linha mostra um aviso em vez de fingir que está tudo bem
+/// — ver <see cref="DeckSettingsViewModel"/> pra como a lista é montada combinando os monitores
+/// detectados agora com a seleção persistida.
 ///
 /// Fix v1.0.57 (2026-11-11): <see cref="IsOperatorScreen"/> novo — incidente real: o usuário achou
 /// que o app estava "enxergando errado" os monitores porque marcar "Tela 1" não mandava imagem pra

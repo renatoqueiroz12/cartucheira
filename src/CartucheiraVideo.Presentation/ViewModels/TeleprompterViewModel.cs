@@ -649,6 +649,14 @@ public sealed class TeleprompterViewModel : IDisposable
     /// <see cref="RefreshNdi"/> (chamado depois deste método, ver <see cref="ApplySettings"/>) só
     /// lê o que já está desenhado aqui, nunca cria uma segunda janela.
     /// </summary>
+    /// <summary>
+    /// Sprint Telas-ID-Estável (2026-12-09): <paramref name="settings"/>.ScreenOutputDeviceName agora
+    /// guarda <see cref="MonitorResolver.GetStableId"/> (não mais <c>Screen.DeviceName</c> cru), e a
+    /// resolução pro monitor AO VIVO usa <see cref="MonitorResolver.TryFindCurrentScreen"/> em vez de
+    /// comparar <c>Screen.DeviceName</c> direto — correção do "o monitor que é pra ser dele aparece
+    /// no Windows, mas a função TP não encontra" relatado pelo usuário (o <c>\\.\DISPLAYn</c> salvo
+    /// deixava de bater com o monitor físico certo depois de desligar/religar outra tela).
+    /// </summary>
     private void RefreshWindow(TeleprompterSettingsSnapshot settings)
     {
         var operatorDeviceNames = DeckViewModel.GetOperatorScreenDeviceNames();
@@ -662,7 +670,7 @@ public sealed class TeleprompterViewModel : IDisposable
 
         var targetScreen = wantedDeviceName is null
             ? null
-            : System.Windows.Forms.Screen.AllScreens.FirstOrDefault(s => s.DeviceName == wantedDeviceName);
+            : MonitorResolver.TryFindCurrentScreen(wantedDeviceName);
 
         var needsWindow = targetScreen is not null || settings.NdiEnabled;
 
@@ -682,7 +690,7 @@ public sealed class TeleprompterViewModel : IDisposable
             return;
         }
 
-        var wantedDeviceIdentity = targetScreen?.DeviceName ?? OffScreenDeviceMarker;
+        var wantedDeviceIdentity = targetScreen is not null ? MonitorResolver.GetStableId(targetScreen) : OffScreenDeviceMarker;
 
         if (_window is null || _window.DeviceName != wantedDeviceIdentity)
         {

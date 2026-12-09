@@ -58,7 +58,7 @@ public sealed class ScreenLayoutSettingsViewModel : ViewModelBase
         Entries = new ObservableCollection<ScreenLayoutEntry>(
             snapshot.ScreenLayout
                 .OrderBy(e => e.SlotIndex)
-                .Select(e => new ScreenLayoutEntry(e.DeviceName, e.Width, e.Height, e.X, e.Y)));
+                .Select(e => new ScreenLayoutEntry(e.DeviceName, e.Width, e.Height, e.X, e.Y, e.SlotIndex)));
 
         PullFromWindowsCommand = new RelayCommand(_ => PullFromWindows());
     }
@@ -84,17 +84,32 @@ public sealed class ScreenLayoutSettingsViewModel : ViewModelBase
         private set => SetProperty(ref _lastPullStatus, value);
     }
 
+    /// <summary>
+    /// Sprint Telas-ID-Estável (2026-12-09): <see cref="ScreenLayoutEntry.DeviceName"/> passou a
+    /// guardar <see cref="MonitorResolver.GetStableId"/> (não mais o <c>Screen.DeviceName</c> cru) —
+    /// é o que sobrevive a um religamento de monitor. A ordem/numeração exibida agora usa o número
+    /// "Tela N" que o PRÓPRIO Windows atribui (<see cref="MonitorResolver.TryGetWindowsDisplayNumber"/>),
+    /// não mais uma reordenação por posição X — corrige o "número que aparece no Windows é diferente
+    /// do que aparece no software" relatado pelo usuário (os números numa tela de Display Settings do
+    /// Windows não são necessariamente da esquerda pra direita).
+    /// </summary>
     private void PullFromWindows()
     {
         var detected = System.Windows.Forms.Screen.AllScreens
-            .OrderBy(s => s.Bounds.X)
-            .ThenBy(s => s.Bounds.Y)
+            .Select(s => new
+            {
+                Screen = s,
+                StableId = MonitorResolver.GetStableId(s),
+                WindowsNumber = MonitorResolver.TryGetWindowsDisplayNumber(s)
+            })
+            .OrderBy(t => t.WindowsNumber ?? int.MaxValue)
+            .ThenBy(t => t.Screen.Bounds.X)
             .ToList();
 
         Entries.Clear();
-        foreach (var screen in detected)
+        foreach (var item in detected)
         {
-            Entries.Add(new ScreenLayoutEntry(screen.DeviceName, screen.Bounds.Width, screen.Bounds.Height, screen.Bounds.X, screen.Bounds.Y));
+            Entries.Add(new ScreenLayoutEntry(item.StableId, item.Screen.Bounds.Width, item.Screen.Bounds.Height, item.Screen.Bounds.X, item.Screen.Bounds.Y, item.WindowsNumber));
         }
 
         LastPullStatus = Entries.Count switch
@@ -112,7 +127,7 @@ public sealed class ScreenLayoutSettingsViewModel : ViewModelBase
             .Select((entry, index) => new ScreenLayoutEntrySnapshot
             {
                 DeviceName = entry.DeviceName,
-                SlotIndex = index + 1,
+                SlotIndex = entry.WindowsDisplayNumber ?? (index + 1),
                 Width = entry.Width,
                 Height = entry.Height,
                 X = entry.X,

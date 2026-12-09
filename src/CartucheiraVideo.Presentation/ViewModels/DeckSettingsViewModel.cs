@@ -602,6 +602,16 @@ public sealed class DeckSettingsViewModel : ViewModelBase
     /// nem renumera). Só quando NENHUM Pull foi feito ainda (instalação nova, ou configuração salva
     /// antes desta sprint) é que o comportamento antigo (consulta live, renumerada a cada abertura)
     /// continua valendo — compatibilidade total com quem nunca clicar no botão novo.
+    ///
+    /// Sprint Telas-ID-Estável (2026-12-09): tanto o identificador (<see cref="ScreenOptionViewModel.DeviceName"/>)
+    /// quanto o número do rótulo "Tela N" deixaram de vir de <c>Screen.DeviceName</c>/do índice de
+    /// detecção — agora usam <see cref="MonitorResolver.GetStableId"/> (sobrevive a um monitor sendo
+    /// desligado/religado, causa real do "a tela que eu não desligo [...] se perde inteiro" relatado
+    /// pelo usuário) e <see cref="MonitorResolver.TryGetWindowsDisplayNumber"/> (bate com o número que
+    /// o operador vê em Configurações → Sistema → Tela do Windows, causa do "o número que aparece no
+    /// Windows é diferente do que aparece no software"). Vale nos dois ramos (layout puxado e
+    /// fallback live) — o fallback antigo tinha a MESMA renumeração por índice, só menos visível
+    /// porque o usuário tinha acabado de testar o Pull.
     /// </summary>
     private IEnumerable<ScreenOptionViewModel> BuildAvailableScreens(IEnumerable<string> persistedDeviceNames)
     {
@@ -609,29 +619,31 @@ public sealed class DeckSettingsViewModel : ViewModelBase
         var detectedNames = new HashSet<string>();
         var result = new List<ScreenOptionViewModel>();
         var operatorDeviceNames = DeckViewModel.GetOperatorScreenDeviceNames();
-        var liveDeviceNames = new HashSet<string>(System.Windows.Forms.Screen.AllScreens.Select(s => s.DeviceName));
+        var liveDeviceNames = new HashSet<string>(System.Windows.Forms.Screen.AllScreens.Select(MonitorResolver.GetStableId));
 
         if (_screenLayout.HasPulledLayout)
         {
-            var slot = 1;
             foreach (var entry in _screenLayout.Entries)
             {
                 detectedNames.Add(entry.DeviceName);
                 var isConnected = liveDeviceNames.Contains(entry.DeviceName);
-                var label = $"Tela {slot} — {entry.Width}x{entry.Height} em ({entry.X},{entry.Y})";
+                var label = entry.WindowsDisplayNumber is int number
+                    ? $"Tela {number} — {entry.Width}x{entry.Height} em ({entry.X},{entry.Y})"
+                    : $"{entry.Width}x{entry.Height} em ({entry.X},{entry.Y})";
                 result.Add(new ScreenOptionViewModel(entry.DeviceName, label, persisted.Contains(entry.DeviceName), isCurrentlyConnected: isConnected, isOperatorScreen: operatorDeviceNames.Contains(entry.DeviceName)));
-                slot++;
             }
         }
         else
         {
-            var detectedScreens = System.Windows.Forms.Screen.AllScreens;
-            for (var i = 0; i < detectedScreens.Length; i++)
+            foreach (var screen in System.Windows.Forms.Screen.AllScreens)
             {
-                var screen = detectedScreens[i];
-                detectedNames.Add(screen.DeviceName);
-                var label = $"Tela {i + 1} — {screen.Bounds.Width}x{screen.Bounds.Height} em ({screen.Bounds.X},{screen.Bounds.Y})";
-                result.Add(new ScreenOptionViewModel(screen.DeviceName, label, persisted.Contains(screen.DeviceName), isCurrentlyConnected: true, isOperatorScreen: operatorDeviceNames.Contains(screen.DeviceName)));
+                var stableId = MonitorResolver.GetStableId(screen);
+                detectedNames.Add(stableId);
+                var displayNumber = MonitorResolver.TryGetWindowsDisplayNumber(screen);
+                var label = displayNumber is int number
+                    ? $"Tela {number} — {screen.Bounds.Width}x{screen.Bounds.Height} em ({screen.Bounds.X},{screen.Bounds.Y})"
+                    : $"{screen.Bounds.Width}x{screen.Bounds.Height} em ({screen.Bounds.X},{screen.Bounds.Y})";
+                result.Add(new ScreenOptionViewModel(stableId, label, persisted.Contains(stableId), isCurrentlyConnected: true, isOperatorScreen: operatorDeviceNames.Contains(stableId)));
             }
         }
 

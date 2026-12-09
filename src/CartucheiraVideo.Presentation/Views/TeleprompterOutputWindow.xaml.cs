@@ -34,7 +34,7 @@ public partial class TeleprompterOutputWindow : Window
         Loaded += (_, _) => PositionCueLine();
     }
 
-    /// <summary>Identificador estável do monitor Windows (<see cref="System.Windows.Forms.Screen.DeviceName"/>) que esta janela ocupa — mesmo papel de <see cref="ScreenOutputWindow.DeviceName"/>.</summary>
+    /// <summary>Identificador estável do monitor que esta janela ocupa — mesmo papel de <see cref="ScreenOutputWindow.DeviceName"/> (Sprint Telas-ID-Estável, 2026-12-09: <c>MonitorResolver.GetStableId</c>, não mais <c>Screen.DeviceName</c> cru).</summary>
     public string DeviceName { get; }
 
     /// <summary>Mesmo truque de posicionamento via Win32 <c>SetWindowPos</c> (pixels físicos, sem conversão de unidade) já corrigido/documentado em <see cref="ScreenOutputWindow.PositionOnScreen"/> — ver comentário completo lá (Fix v1.0.58, monitores com DPI diferente).</summary>

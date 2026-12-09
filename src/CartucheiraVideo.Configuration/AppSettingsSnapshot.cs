@@ -147,4 +147,17 @@ public sealed class AppSettingsSnapshot
 
     /// <summary>Configuração do módulo GC (disparo automático pro vMix, GC padrão, monitoramento remoto) — Sprint GC (2026-11-17). Ver <see cref="GcSettingsSnapshot"/>.</summary>
     public GcSettingsSnapshot Gc { get; set; } = new();
+
+    /// <summary>
+    /// Sprint Telas-Layout-Fixo (2026-12-09): layout fixo de monitores, puxado explicitamente do
+    /// Windows pelo operador (botão "Puxar configuração do Windows" na aba Telas de cada Deck) —
+    /// nunca recalculado sozinho a cada abertura da tela de Configurações. Compartilhado pelos dois
+    /// Decks (a disposição física dos monitores é uma verdade só; cada Deck continua escolhendo sua
+    /// PRÓPRIA seleção dentro deste layout, ver <see cref="DeckSettingsSnapshot.ScreenOutputDeviceNames"/>).
+    /// Lista vazia = nenhum Pull feito ainda — comportamento antigo (100% live a cada abertura)
+    /// continua valendo nesse caso, ver fallback em
+    /// <c>Presentation.ViewModels.DeckSettingsViewModel.BuildAvailableScreens</c>. Ver
+    /// <see cref="ScreenLayoutEntrySnapshot"/> pro porquê completo desta sprint.
+    /// </summary>
+    public List<ScreenLayoutEntrySnapshot> ScreenLayout { get; set; } = new();
 }

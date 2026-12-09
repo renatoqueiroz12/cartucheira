@@ -79,6 +79,8 @@ public sealed class DeckSettingsViewModel : ViewModelBase
     private string _outboundUdpOnPreviewCommand;
     private string _outboundUdpOnPreviewEndCommand;
     private readonly ObservableCollection<LivewireOutputItemViewModel> _livewireOutputs;
+    private readonly ScreenLayoutSettingsViewModel _screenLayout;
+    private List<string> _initialPersistedScreenDeviceNames = new();
     private readonly ObservableCollection<ComboOption<string?>> _audioDevices = new();
 
     /// <summary>
@@ -98,15 +100,17 @@ public sealed class DeckSettingsViewModel : ViewModelBase
     /// <see cref="RebuildAudioDevices"/> pra limitação honesta sobre renomear (mesma já documentada
     /// em <see cref="CartridgeSettingsViewModel"/>).
     /// </summary>
-    public DeckSettingsViewModel(DeckViewModel deck, DeckSettingsSnapshot snapshot, UdpPortSettingsViewModel sharedUdpPort, ObservableCollection<LivewireOutputItemViewModel> livewireOutputs)
+    public DeckSettingsViewModel(DeckViewModel deck, DeckSettingsSnapshot snapshot, UdpPortSettingsViewModel sharedUdpPort, ObservableCollection<LivewireOutputItemViewModel> livewireOutputs, ScreenLayoutSettingsViewModel screenLayout)
     {
         ArgumentNullException.ThrowIfNull(deck);
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(sharedUdpPort);
         ArgumentNullException.ThrowIfNull(livewireOutputs);
+        ArgumentNullException.ThrowIfNull(screenLayout);
 
         SharedUdpPort = sharedUdpPort;
         _livewireOutputs = livewireOutputs;
+        _screenLayout = screenLayout;
         DeckName = deck.Name;
         _ndiChannelName = deck.DomainDeck.NdiChannelName ?? string.Empty;
         _audioDeviceId = deck.DomainDeck.AudioDeviceId;
@@ -128,6 +132,12 @@ public sealed class DeckSettingsViewModel : ViewModelBase
         // janela de Configurações ser fechada e reaberta.
         _livewireOutputs.CollectionChanged += OnLivewireOutputsChanged;
 
+        // Sprint Telas-Layout-Fixo (2026-12-09): Entries só muda quando o operador clica em "Puxar
+        // configuração do Windows" (compartilhado pelos dois Decks) — quando isso acontece com esta
+        // janela já aberta, a lista precisa se remontar na hora, preservando qualquer seleção já
+        // marcada em memória (ver RebuildAvailableScreens).
+        _screenLayout.Entries.CollectionChanged += OnScreenLayoutEntriesChanged;
+
         var vmix = deck.DomainDeck.OutputRoutes.First(r => r.OutputType == OutputRouteType.VMix);
         _vMixEnabled = vmix.Enabled;
         _vMixHost = GetConfig(vmix, "Host");
@@ -142,7 +152,8 @@ public sealed class DeckSettingsViewModel : ViewModelBase
         _useBackgroundArt = deck.DomainDeck.UseBackgroundArt;
 
         _sendToScreensEnabled = deck.DomainDeck.SendToScreens;
-        AvailableScreens = new ObservableCollection<ScreenOptionViewModel>(BuildAvailableScreens(deck.DomainDeck.ScreenOutputDeviceNames));
+        _initialPersistedScreenDeviceNames = new List<string>(deck.DomainDeck.ScreenOutputDeviceNames);
+        AvailableScreens = new ObservableCollection<ScreenOptionViewModel>(BuildAvailableScreens(_initialPersistedScreenDeviceNames));
 
         OnPlayActions = new ObservableCollection<AutomationActionViewModel>(
             deck.DomainDeck.AutomationActions
@@ -178,6 +189,15 @@ public sealed class DeckSettingsViewModel : ViewModelBase
     /// (<c>SharedUdpPort.Port</c>).
     /// </summary>
     public UdpPortSettingsViewModel SharedUdpPort { get; }
+
+    /// <summary>
+    /// Sprint Telas-Layout-Fixo (2026-12-09): layout fixo de monitores — MESMA instância injetada no
+    /// outro Deck por <see cref="SettingsViewModel"/>. A XAML de <see cref="Views.DeckSettingsPanel"/>
+    /// usa isto pra expor o botão "Puxar configuração do Windows" (<c>ScreenLayout.PullFromWindowsCommand</c>)
+    /// e a mensagem de feedback (<c>ScreenLayout.LastPullStatus</c>) na aba Telas, mesmo padrão de
+    /// dois níveis já usado por <see cref="SharedUdpPort"/>.
+    /// </summary>
+    public ScreenLayoutSettingsViewModel ScreenLayout => _screenLayout;
 
     private SettingsTab SelectedTab
     {
@@ -528,15 +548,41 @@ public sealed class DeckSettingsViewModel : ViewModelBase
     private void OnLivewireOutputsChanged(object? sender, NotifyCollectionChangedEventArgs e) => RebuildAudioDevices();
 
     /// <summary>
+    /// Sprint Telas-Layout-Fixo (2026-12-09): <see cref="_screenLayout"/>.Entries mudou (operador
+    /// clicou em "Puxar configuração do Windows", possivelmente na aba Telas do OUTRO Deck — a
+    /// instância é compartilhada) — remonta <see cref="AvailableScreens"/> preservando o que já
+    /// estiver marcado nesta janela agora (ver <see cref="RebuildAvailableScreens"/>).
+    /// </summary>
+    private void OnScreenLayoutEntriesChanged(object? sender, NotifyCollectionChangedEventArgs e) => RebuildAvailableScreens();
+
+    /// <summary>
+    /// Limpa e remonta <see cref="AvailableScreens"/> do zero — chamado na construção e sempre que o
+    /// layout fixo compartilhado muda (<see cref="OnScreenLayoutEntriesChanged"/>). A seleção usada
+    /// pra remontar é a que já estiver marcada em memória nesta janela (se <see cref="AvailableScreens"/>
+    /// já tiver sido montada antes) — nunca a persistida em disco de novo —, pra um clique em "Puxar"
+    /// no meio da edição não descartar o que o operador já tinha marcado/desmarcado nesta mesma
+    /// sessão da tela de Configurações.
+    /// </summary>
+    private void RebuildAvailableScreens()
+    {
+        var currentlySelected = AvailableScreens.Count > 0
+            ? AvailableScreens.Where(s => s.IsSelected).Select(s => s.DeviceName).ToList()
+            : _initialPersistedScreenDeviceNames;
+
+        AvailableScreens.Clear();
+        foreach (var option in BuildAvailableScreens(currentlySelected))
+        {
+            AvailableScreens.Add(option);
+        }
+    }
+
+    /// <summary>
     /// Sprint Telas-Saida-Direta (2026-11-10): monta a lista da aba "Telas" combinando os monitores
-    /// que o Windows detecta AGORA (<c>System.Windows.Forms.Screen.AllScreens</c> — nome totalmente
-    /// qualificado de propósito, nunca <c>using System.Windows.Forms;</c> neste projeto por causa da
-    /// ambiguidade já documentada no .csproj com tipos WPF homônimos como <c>Application</c>) com a
-    /// seleção persistida (<paramref name="persistedDeviceNames"/>). Um monitor detectado agora entra
+    /// com a seleção persistida (<paramref name="persistedDeviceNames"/>). Um monitor listado entra
     /// marcado se já estava na seleção salva; um nome salvo que NÃO corresponde a nenhum monitor
-    /// detectado agora (placa desconectada) entra como uma linha extra, marcada, com
-    /// <see cref="ScreenOptionViewModel.IsCurrentlyConnected"/> falso — "falha honesta" em vez de
-    /// simplesmente descartar a escolha do operador por uma desconexão temporária.
+    /// listado entra como uma linha extra, marcada, com <see cref="ScreenOptionViewModel.IsCurrentlyConnected"/>
+    /// falso — "falha honesta" em vez de simplesmente descartar a escolha do operador por uma
+    /// desconexão temporária.
     ///
     /// Fix v1.0.57 (2026-11-11): também marca qual linha é <see cref="ScreenOptionViewModel.IsOperatorScreen"/>
     /// — o monitor onde a própria Cartucheira está rodando agora — reaproveitando
@@ -545,26 +591,65 @@ public sealed class DeckSettingsViewModel : ViewModelBase
     /// "Tela 1"/"Tela 2" estava "invertida" ou "errada" porque marcar a tela onde ele próprio
     /// estava não mandava vídeo pra lugar nenhum — sem essa indicação visual, não tinha como saber
     /// que era bloqueio proposital, não bug de detecção.
+    ///
+    /// Sprint Telas-Layout-Fixo (2026-12-09): a FONTE da lista (quais monitores existem, em que
+    /// ordem, com qual rótulo "Tela N") deixou de ser sempre <c>System.Windows.Forms.Screen.AllScreens</c>
+    /// (nome totalmente qualificado de propósito, nunca <c>using System.Windows.Forms;</c> neste
+    /// projeto por causa da ambiguidade já documentada no .csproj com tipos WPF homônimos como
+    /// <c>Application</c>) — agora, se já existe um layout fixo puxado
+    /// (<see cref="ScreenLayoutSettingsViewModel.HasPulledLayout"/>), a lista vem DELE (parado, só
+    /// liga/desliga o aviso "não detectada agora" comparando com o Windows ao vivo, nunca reordena
+    /// nem renumera). Só quando NENHUM Pull foi feito ainda (instalação nova, ou configuração salva
+    /// antes desta sprint) é que o comportamento antigo (consulta live, renumerada a cada abertura)
+    /// continua valendo — compatibilidade total com quem nunca clicar no botão novo.
     /// </summary>
-    private static IEnumerable<ScreenOptionViewModel> BuildAvailableScreens(IEnumerable<string> persistedDeviceNames)
+    private IEnumerable<ScreenOptionViewModel> BuildAvailableScreens(IEnumerable<string> persistedDeviceNames)
     {
         var persisted = new List<string>(persistedDeviceNames);
         var detectedNames = new HashSet<string>();
         var result = new List<ScreenOptionViewModel>();
         var operatorDeviceNames = DeckViewModel.GetOperatorScreenDeviceNames();
+        var liveDeviceNames = new HashSet<string>(System.Windows.Forms.Screen.AllScreens.Select(s => s.DeviceName));
 
-        var detectedScreens = System.Windows.Forms.Screen.AllScreens;
-        for (var i = 0; i < detectedScreens.Length; i++)
+        if (_screenLayout.HasPulledLayout)
         {
-            var screen = detectedScreens[i];
-            detectedNames.Add(screen.DeviceName);
-            var label = $"Tela {i + 1} — {screen.Bounds.Width}x{screen.Bounds.Height} em ({screen.Bounds.X},{screen.Bounds.Y})";
-            result.Add(new ScreenOptionViewModel(screen.DeviceName, label, persisted.Contains(screen.DeviceName), isCurrentlyConnected: true, isOperatorScreen: operatorDeviceNames.Contains(screen.DeviceName)));
+            var slot = 1;
+            foreach (var entry in _screenLayout.Entries)
+            {
+                detectedNames.Add(entry.DeviceName);
+                var isConnected = liveDeviceNames.Contains(entry.DeviceName);
+                var label = $"Tela {slot} — {entry.Width}x{entry.Height} em ({entry.X},{entry.Y})";
+                result.Add(new ScreenOptionViewModel(entry.DeviceName, label, persisted.Contains(entry.DeviceName), isCurrentlyConnected: isConnected, isOperatorScreen: operatorDeviceNames.Contains(entry.DeviceName)));
+                slot++;
+            }
+        }
+        else
+        {
+            var detectedScreens = System.Windows.Forms.Screen.AllScreens;
+            for (var i = 0; i < detectedScreens.Length; i++)
+            {
+                var screen = detectedScreens[i];
+                detectedNames.Add(screen.DeviceName);
+                var label = $"Tela {i + 1} — {screen.Bounds.Width}x{screen.Bounds.Height} em ({screen.Bounds.X},{screen.Bounds.Y})";
+                result.Add(new ScreenOptionViewModel(screen.DeviceName, label, persisted.Contains(screen.DeviceName), isCurrentlyConnected: true, isOperatorScreen: operatorDeviceNames.Contains(screen.DeviceName)));
+            }
         }
 
         foreach (var deviceName in persisted)
         {
-            if (!detectedNames.Contains(deviceName))
+            if (detectedNames.Contains(deviceName))
+            {
+                continue;
+            }
+
+            if (_screenLayout.HasPulledLayout && liveDeviceNames.Contains(deviceName))
+            {
+                // Sprint Telas-Layout-Fixo: o monitor está ligado/conectado agora, só não faz parte
+                // do layout fixo (foi conectado DEPOIS do último Pull) — diferente de "desconectada",
+                // o aviso aqui aponta a ação certa (puxar de novo), não sugere problema de cabo/placa.
+                result.Add(new ScreenOptionViewModel(deviceName, $"{deviceName} (conectada, mas fora do layout fixo — clique em \"Puxar configuração do Windows\" pra incluir)", isSelected: true, isCurrentlyConnected: true));
+            }
+            else
             {
                 result.Add(new ScreenOptionViewModel(deviceName, $"{deviceName} (não detectada agora)", isSelected: true, isCurrentlyConnected: false));
             }

@@ -95,8 +95,13 @@ public sealed class SettingsViewModel : ViewModelBase
         // DeckSettingsViewModel agora, diferente da ordem original desta sprint anterior.
         LivewireOutputsSettings = new LivewireOutputsSettingsViewModel(currentSnapshot);
 
-        Deck1Settings = new DeckSettingsViewModel(deckA, currentSnapshot.DeckA, SharedUdpPort, LivewireOutputsSettings.Outputs);
-        Deck2Settings = new DeckSettingsViewModel(deckB, currentSnapshot.DeckB, SharedUdpPort, LivewireOutputsSettings.Outputs);
+        // Sprint Telas-Layout-Fixo (2026-12-09): mesmo padrão de LivewireOutputsSettings.Outputs
+        // acima — criada ANTES dos dois DeckSettingsViewModel, injetada por referência nos dois
+        // (layout fixo de monitores compartilhado, ver ScreenLayoutSettingsViewModel).
+        ScreenLayoutSettings = new ScreenLayoutSettingsViewModel(currentSnapshot);
+
+        Deck1Settings = new DeckSettingsViewModel(deckA, currentSnapshot.DeckA, SharedUdpPort, LivewireOutputsSettings.Outputs, ScreenLayoutSettings);
+        Deck2Settings = new DeckSettingsViewModel(deckB, currentSnapshot.DeckB, SharedUdpPort, LivewireOutputsSettings.Outputs, ScreenLayoutSettings);
 
         CartridgeSettings = new CartridgeSettingsViewModel(currentSnapshot.Cartridges, SharedUdpPort, LivewireOutputsSettings.Outputs);
 
@@ -146,6 +151,9 @@ public sealed class SettingsViewModel : ViewModelBase
 
     /// <summary>Sprint Livewire-2 (2026-09-13): gerenciador das "Saídas Livewire" (nome + canal) e da placa de rede usada pra transmiti-las.</summary>
     public LivewireOutputsSettingsViewModel LivewireOutputsSettings { get; }
+
+    /// <summary>Sprint Telas-Layout-Fixo (2026-12-09): layout fixo de monitores compartilhado pelos dois Decks — ver <see cref="ScreenLayoutSettingsViewModel"/>.</summary>
+    public ScreenLayoutSettingsViewModel ScreenLayoutSettings { get; }
 
     /// <summary>Sprint NDI-Placa-de-Rede (2026-09-13): placa de rede à qual o NDI desta máquina fica restrito.</summary>
     public NdiNetworkSettingsViewModel NdiNetworkSettings { get; }
@@ -230,6 +238,7 @@ public sealed class SettingsViewModel : ViewModelBase
         _currentSnapshot.DeckB = SettingsMapper.ToSnapshot(Deck2Settings);
         CartridgeSettings.ApplyTo(_currentSnapshot.Cartridges);
         LivewireOutputsSettings.ApplyTo(_currentSnapshot);
+        ScreenLayoutSettings.ApplyTo(_currentSnapshot);
         NdiNetworkSettings.ApplyTo(_currentSnapshot);
         BackgroundArtSettings.ApplyTo(_currentSnapshot);
         PlaylistSettings.ApplyTo(_currentSnapshot);

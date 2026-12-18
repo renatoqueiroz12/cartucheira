@@ -24,6 +24,9 @@ const VIEW_META = {
   "gc-view": { title: "GC", subtitle: "Monitoramento e controle remoto do GC (gerador de caracteres) enviado pro vMix." },
   "vinhetas-view": { title: "Vinhetas", subtitle: "Programas e cartuchos de Vinhetas — upload, posição, nome e cor das teclinhas." },
   "trilhas-view": { title: "Trilhas", subtitle: "Programas e cartuchos de Trilhas — upload, posição, nome e cor das teclinhas." },
+  // Sprint NDI/URL-Lauda, parte 2 (2026-12-18): terceiro banco de cartucheira, ver comentário
+  // completo no nav-item/seção "videos-view" do index.html.
+  "videos-view": { title: "Vídeos", subtitle: "Programas e cartuchos de Vídeos (vídeo/imagem) — cadastro por enquanto; disparo ainda não disponível." },
   "users-view": { title: "Usuários", subtitle: "Quem acessa a dashboard e quais Programas cada um vê/edita." },
 };
 
@@ -374,6 +377,8 @@ function laudaQuery() {
 function describeLauda(lauda) {
   const parts = [];
   if (lauda.fileName) parts.push("VT");
+  // Sprint NDI/URL-Lauda (2026-12-18): ver comentário completo em Core.PlaylistLauda.VideoUrl.
+  if (lauda.videoUrl) parts.push("URL de vídeo");
   if (lauda.gcFields && Object.keys(lauda.gcFields).length > 0) parts.push("GC");
   if (lauda.tpText) parts.push("TP");
   if (lauda.offText) parts.push("OFF");
@@ -544,6 +549,8 @@ async function openLaudaForEdit(lauda) {
   document.getElementById("new-lauda-tp").value = lauda.tpText || "";
   document.getElementById("new-lauda-off").value = lauda.offText || "";
   document.getElementById("new-lauda-notes").value = lauda.notes || "";
+  // Sprint NDI/URL-Lauda (2026-12-18): ver comentário completo em Core.PlaylistLauda.VideoUrl.
+  document.getElementById("new-lauda-video-url").value = lauda.videoUrl || "";
   laudaFormTitle.textContent = `Editar Lauda — ${lauda.title}`;
   laudaFormSubmit.textContent = "Salvar alterações";
   newLaudaForm.classList.remove("hidden");
@@ -581,7 +588,7 @@ async function uploadFile(path, file) {
 // HTML5 de renderLaudas/reorderLaudas (ver lá), reaproveitando até as mesmas classes CSS
 // (.laudas-list/.lauda-title/.lauda-body/.drag-handle/.dragging/.drag-over) — a estrutura visual de
 // uma linha é a mesma (alça + título + detalhe), só o conteúdo que muda.
-const CART_DEFAULT_COLOR = { vinhetas: "#2D7DFF", trilhas: "#2DBE60" };
+const CART_DEFAULT_COLOR = { vinhetas: "#2D7DFF", trilhas: "#2DBE60", videos: "#B8392D" };
 
 /// Cor pode vir nula (nenhuma escolhida ainda) ou em formato ARGB8 ("#FF2D7DFF", como o app desktop
 /// grava via ColorDialog) — <input type="color"> só aceita "#RRGGBB" (6 dígitos), então aqui tira o
@@ -858,6 +865,9 @@ function createCartucheiraModule(bank) {
 
 const vinhetasModule = createCartucheiraModule("vinhetas");
 const trilhasModule = createCartucheiraModule("trilhas");
+// Sprint NDI/URL-Lauda, parte 2 (2026-12-18): terceiro banco, mesma fábrica genérica — ver
+// comentário completo no index.html (nav-item "videos-view").
+const videosModule = createCartucheiraModule("videos");
 
 // Sprint 5 (2026-11-16) — login/sessão. showLoginSection/showAppContent controlam qual tela
 // aparece; checkAuthAndInit roda uma vez ao carregar a página E de novo depois de um login
@@ -904,6 +914,7 @@ function showAppContent() {
   // Coordinator).
   vinhetasModule.setAdminUi(currentUser.isAdmin);
   trilhasModule.setAdminUi(currentUser.isAdmin);
+  videosModule.setAdminUi(currentUser.isAdmin);
 
   // Sprint 6 (2026-11-16) — menu "Usuários" só existe pra Admin (decisão confirmada: só Admin
   // gerencia usuários/permissões).
@@ -952,6 +963,8 @@ navItems.forEach((item) => {
       await vinhetasModule.activate();
     } else if (viewId === "trilhas-view") {
       await trilhasModule.activate();
+    } else if (viewId === "videos-view") {
+      await videosModule.activate();
     }
   });
 });
@@ -1140,6 +1153,7 @@ document.getElementById("new-lauda-form").addEventListener("submit", async (even
   const notesInput = document.getElementById("new-lauda-notes");
   const vtInput = document.getElementById("new-lauda-vt");
   const imagesInput = document.getElementById("new-lauda-images");
+  const videoUrlInput = document.getElementById("new-lauda-video-url");
 
   const laudaFields = {
     title: titleInput.value,
@@ -1149,6 +1163,10 @@ document.getElementById("new-lauda-form").addEventListener("submit", async (even
     offText: offInput.value || null,
     durationPlanned: durationInput.value || null,
     notes: notesInput.value || null,
+    // Sprint NDI/URL-Lauda (2026-12-18): ver comentário completo em Core.PlaylistLauda.VideoUrl —
+    // validado de verdade no servidor (PlaylistFileStore.TryValidateVideoUrl); aqui só repassa o
+    // texto bruto digitado.
+    videoUrl: videoUrlInput.value || null,
   };
 
   const isEditing = Boolean(editingLaudaId);

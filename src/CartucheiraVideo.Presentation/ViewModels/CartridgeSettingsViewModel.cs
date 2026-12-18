@@ -17,7 +17,11 @@ namespace CartucheiraVideo.Presentation.ViewModels;
 /// (2026-08-09, parte 2 do item 2 do roteiro). Cobre só o que o motor de áudio real precisa pra
 /// funcionar: um dispositivo de saída de áudio do Windows por Cartucheira (Vinhetas e Trilhas
 /// independentes — decisão do usuário) e a pasta de onde os cartuchos daquela Cartucheira são
-/// lidos. Cartucho de vídeo (arquitetura §14.5) continua fora do escopo.
+/// lidos. Sprint Vídeos-Painel (2026-12-18): <see cref="VideosFolderPath"/> cobre a pasta do novo
+/// terceiro banco "Vídeos" (cadastro via dashboard, mesmo conceito de Vinhetas/Trilhas) — mas
+/// cartucho de vídeo (arquitetura §14.5) continua SEM disparo/saída real aqui (sem dispositivo de
+/// áudio/comando externo/crossfade equivalentes), isso depende da engine dedicada ainda não
+/// construída (ver roteiro no projeto).
 ///
 /// Sprint Comando Externo (2026-08-10): as propriedades de <see cref="VinhetasExternalTriggerEnabled"/>/
 /// <see cref="TrilhasExternalTriggerEnabled"/> em diante cobrem TRÊS canais de disparo externo por
@@ -63,6 +67,7 @@ public sealed class CartridgeSettingsViewModel : ViewModelBase
     private string _trilhasUdpTriggerOffCommand;
     private int _vinhetasCrossfadeMs;
     private int _trilhasCrossfadeMs;
+    private string _videosFolderPath;
     private readonly ObservableCollection<LivewireOutputItemViewModel> _livewireOutputs;
     private readonly ObservableCollection<ComboOption<string?>> _audioDevices = new();
 
@@ -121,9 +126,14 @@ public sealed class CartridgeSettingsViewModel : ViewModelBase
         _trilhasUdpTriggerOffCommand = snapshot.TrilhasUdpTriggerOffCommand;
         _vinhetasCrossfadeMs = snapshot.VinhetasCrossfadeMs;
         _trilhasCrossfadeMs = snapshot.TrilhasCrossfadeMs;
+        _videosFolderPath = snapshot.VideosFolderPath ?? string.Empty;
 
         BrowseVinhetasFolderCommand = new RelayCommand(_ => BrowseFolder("Escolher pasta de Vinhetas", path => VinhetasFolderPath = path));
         BrowseTrilhasFolderCommand = new RelayCommand(_ => BrowseFolder("Escolher pasta de Trilhas", path => TrilhasFolderPath = path));
+        // Sprint Vídeos-Painel (2026-12-18): mesmo padrão de pasta das Cartucheiras de áudio acima —
+        // sem dispositivo de áudio/comando externo/crossfade (não se aplicam, ver comentário de
+        // VideosFolderPath em CartridgeSettingsSnapshot).
+        BrowseVideosFolderCommand = new RelayCommand(_ => BrowseFolder("Escolher pasta de Vídeos", path => VideosFolderPath = path));
     }
 
     /// <summary>
@@ -256,9 +266,22 @@ public sealed class CartridgeSettingsViewModel : ViewModelBase
         set => SetProperty(ref _trilhasCrossfadeMs, Math.Clamp(value, 0, 3000));
     }
 
+    /// <summary>
+    /// Pasta de onde os cartuchos do banco "Vídeos" são lidos/cadastrados — Sprint Vídeos-Painel
+    /// (2026-12-18). Cadastro (upload/organização via dashboard) já funciona com isto configurado;
+    /// disparo/saída ainda depende da engine dedicada (ver roteiro no projeto).
+    /// </summary>
+    public string VideosFolderPath
+    {
+        get => _videosFolderPath;
+        set => SetProperty(ref _videosFolderPath, value);
+    }
+
     public ICommand BrowseVinhetasFolderCommand { get; }
 
     public ICommand BrowseTrilhasFolderCommand { get; }
+
+    public ICommand BrowseVideosFolderCommand { get; }
 
     /// <summary>Escreve os valores editados de volta no snapshot real — chamado só quando o Salvar global do SettingsWindow é clicado (mesmo padrão do DeckSettingsViewModel.ApplyTo).</summary>
     public void ApplyTo(CartridgeSettingsSnapshot snapshot)
@@ -277,6 +300,7 @@ public sealed class CartridgeSettingsViewModel : ViewModelBase
         snapshot.TrilhasUdpTriggerOffCommand = TrilhasUdpTriggerOffCommand?.Trim() ?? string.Empty;
         snapshot.VinhetasCrossfadeMs = VinhetasCrossfadeMs;
         snapshot.TrilhasCrossfadeMs = TrilhasCrossfadeMs;
+        snapshot.VideosFolderPath = string.IsNullOrWhiteSpace(VideosFolderPath) ? null : VideosFolderPath.Trim();
     }
 
     /// <summary>

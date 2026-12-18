@@ -162,6 +162,45 @@ internal struct NDIlib_audio_frame_v2_t
     public long timestamp;
 }
 
+/// <summary>
+/// Sprint Vídeos-Painel/NDI-receptor (2026-12-18, pedido do usuário: "o principal e fonte NDI")
+/// — parâmetros de criação de um "finder" (descoberta de fontes NDI na rede). Layout sequencial
+/// exato do struct C <c>NDIlib_find_create_t</c> (Processing.NDI.Find.h) — <c>show_local_sources</c>
+/// é <c>bool</c> de 1 byte em C++, mesma regra de <c>clock_video</c>/<c>clock_audio</c> em
+/// <see cref="NDIlib_send_create_t"/>: <see cref="MarshalAsAttribute"/> com <see cref="UnmanagedType.I1"/>
+/// obrigatório, senão o marshaling padrão (BOOL de 4 bytes) desalinha o struct inteiro. Conferido
+/// contra wrappers C#/.NET reais de produção (mesma estratégia de verificação já usada pros structs
+/// de envio acima, já que este sandbox não tem acesso aos headers oficiais).
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct NDIlib_find_create_t
+{
+    [MarshalAs(UnmanagedType.I1)]
+    public bool show_local_sources;
+
+    /// <summary>Grupos NDI a filtrar (opcional) — sempre IntPtr.Zero nesta sprint (sem suporte a grupos, mesmo escopo mínimo do NdiSender).</summary>
+    public IntPtr p_groups;
+
+    /// <summary>IPs extras a sondar além da descoberta automática (opcional) — sempre IntPtr.Zero nesta sprint.</summary>
+    public IntPtr p_extra_ips;
+}
+
+/// <summary>
+/// Uma fonte NDI encontrada na rede. Layout sequencial exato do struct C <c>NDIlib_source_t</c> —
+/// o segundo campo é uma UNION C (<c>p_ip_address</c>/<c>p_url_address</c>, mesmo tamanho de
+/// ponteiro nas duas variantes da SDK), por isso um único campo <see cref="IntPtr"/> cobre as duas
+/// sem precisar de <c>[StructLayout(LayoutKind.Explicit)]</c>. Nome e endereço são UTF-8, terminados
+/// em nulo, de memória possuída pela própria SDK (válida só enquanto o finder que a devolveu não for
+/// destruído — <see cref="NdiFinder"/> copia os nomes pra <see cref="string"/> gerenciado antes de
+/// chamar <see cref="NativeMethods.NDIlib_find_destroy"/>, nunca guarda o ponteiro).
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct NDIlib_source_t
+{
+    public IntPtr p_ndi_name;
+    public IntPtr p_url_address;
+}
+
 internal static class NativeMethods
 {
     /// <summary>
@@ -314,4 +353,35 @@ internal static class NativeMethods
     /// </summary>
     [DllImport(NdiInterop.DllName, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void NDIlib_send_send_audio_v2(IntPtr p_instance, ref NDIlib_audio_frame_v2_t p_audio_data);
+
+    /// <summary>
+    /// Sprint Vídeos-Painel/NDI-receptor (2026-12-18) — cria um "finder" (descoberta de fontes NDI
+    /// na rede), ver <see cref="NdiFinder"/>. Mesma regra de <see cref="NDIlib_send_create"/>: só
+    /// pode ser chamado depois de <see cref="NdiRuntime.IsAvailable"/> ser verdadeiro.
+    /// </summary>
+    [DllImport(NdiInterop.DllName, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr NDIlib_find_create_v2(ref NDIlib_find_create_t p_create_settings);
+
+    [DllImport(NdiInterop.DllName, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void NDIlib_find_destroy(IntPtr p_instance);
+
+    /// <summary>
+    /// Bloqueia a thread chamadora até <paramref name="timeout_in_ms"/> esperando a lista de fontes
+    /// mudar (nova fonte apareceu/sumiu) — <see cref="NdiFinder"/> chama isto ANTES de
+    /// <see cref="NDIlib_find_get_current_sources"/> pra dar tempo da sondagem de rede da SDK
+    /// terminar, mesmo padrão recomendado pela documentação oficial da NDI SDK (chamar
+    /// imediatamente, sem esperar, quase sempre devolve uma lista vazia/incompleta).
+    /// </summary>
+    [DllImport(NdiInterop.DllName, CallingConvention = CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.I1)]
+    internal static extern bool NDIlib_find_wait_for_sources(IntPtr p_instance, uint timeout_in_ms);
+
+    /// <summary>
+    /// Devolve um ponteiro pro array de <see cref="NDIlib_source_t"/> atualmente conhecido pelo
+    /// finder (memória possuída pela SDK, válida só até a próxima chamada a esta função OU até o
+    /// finder ser destruído — <see cref="NdiFinder"/> copia tudo pra <see cref="string"/> gerenciado
+    /// antes de devolver o controle pro chamador, nunca guarda o ponteiro).
+    /// </summary>
+    [DllImport(NdiInterop.DllName, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr NDIlib_find_get_current_sources(IntPtr p_instance, out uint p_no_sources);
 }

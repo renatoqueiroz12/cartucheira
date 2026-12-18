@@ -92,6 +92,30 @@
             </StackPanel>
 
             <!--
+                Vídeos — Sprint Vídeos-Painel (2026-12-18, pedido do usuário: "janela videos... mesmo
+                conceito de vinehtas para fazer os cadastros no dashboard"). Terceiro banco de
+                cartuchos (vídeo/imagem/fonte NDI/URL de vídeo) — só a pasta raiz (cadastro via
+                dashboard), de propósito SEM dispositivo de áudio/crossfade/comando externo: nenhum
+                cartucho de Vídeo tem disparo/saída implementada ainda (depende da engine dedicada,
+                ver roteiro no projeto).
+            -->
+            <TextBlock Text="Vídeos" Style="{StaticResource Theme.SectionTitle}" />
+            <StackPanel Style="{StaticResource Theme.FieldGroup}">
+                <TextBlock Text="Pasta raiz dos programas" Style="{StaticResource Theme.FieldLabel}" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox Grid.Column="0" Margin="0,0,8,0" Tag="nenhuma pasta escolhida"
+                              Text="{Binding VideosFolderPath, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="True" />
+                    <Button Grid.Column="1" Content="Escolher..." Padding="10,6" Command="{Binding BrowseVideosFolderCommand}" />
+                </Grid>
+                <TextBlock Text="Mesma regra da pasta raiz de Vinhetas: subpastas viram programas, arquivos de vídeo/imagem dentro delas viram cartuchos. Disparo (tocar o cartucho) ainda não está disponível — por enquanto esta pasta só serve pra cadastro/organização pelo dashboard."
+                           Foreground="{DynamicResource Brush.TextFaint}" FontSize="{StaticResource FontSize.Micro}" Margin="0,6,0,0" TextWrapping="Wrap" />
+            </StackPanel>
+
+            <!--
                 Comando externo por teclado/Stream Deck/mesa de áudio — Sprint Comando Externo
                 (2026-08-10), arquitetura §14.2/§13/§13.4. Um único toggle por Cartucheira liga os
                 TRÊS canais juntos (atalho de teclado global, o endpoint HTTP daquela Cartucheira

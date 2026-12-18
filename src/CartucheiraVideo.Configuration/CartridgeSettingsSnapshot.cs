@@ -87,4 +87,20 @@ public sealed class CartridgeSettingsSnapshot
 
     /// <summary>Mesma ideia de <see cref="VinhetasCrossfadeMs"/>, pra Trilhas.</summary>
     public int TrilhasCrossfadeMs { get; set; }
+
+    /// <summary>
+    /// Pasta de onde os cartuchos do banco "Vídeos" são lidos/cadastrados — Sprint Vídeos-Painel
+    /// (2026-12-18, pedido do usuário: "janela videos... mesmo conceito de vinehtas para fazer os
+    /// cadastros no dashboard"). Terceiro banco (vídeo/imagem/fonte NDI/URL de vídeo), mesmo conceito
+    /// de <see cref="VinhetasFolderPath"/>/<see cref="TrilhasFolderPath"/>. Nulo/vazio = banco fica
+    /// vazio, sem inventar cartucho nenhum — mesma regra.
+    ///
+    /// Deliberadamente SEM os campos equivalentes a dispositivo de áudio/comando externo/crossfade
+    /// das Cartucheiras de áudio acima: nenhum cartucho de Vídeo tem disparo/saída implementada ainda
+    /// (depende da engine dedicada — própria saída NDI/Tela/vMix, "Deck 3" conceitual, confirmado via
+    /// AskUserQuestion: "Sim, saída própria e independente" — e, pros cartuchos de fonte NDI, do
+    /// receptor NDI, nenhum dos dois construído ainda). Adicionar canais de disparo antes de existir
+    /// o que disparar seria prematuro — ver roteiro no projeto.
+    /// </summary>
+    public string? VideosFolderPath { get; set; }
 }

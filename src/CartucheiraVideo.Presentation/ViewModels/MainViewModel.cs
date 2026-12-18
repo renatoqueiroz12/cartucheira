@@ -447,7 +447,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// arquitetura/versao-atual.md (doc do projeto) pro numero mais recente entregue, fonte de
     /// verdade entre sessoes.
     /// </summary>
-    public string VersionLabel => "v1.0.119";
+    public string VersionLabel => "v1.0.121";
 
     public DeckViewModel DeckA { get; }
 
@@ -1252,6 +1252,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             DashboardPort = _persistedSettings.Playlist.DashboardPort,
             VinhetasRootFolder = _persistedSettings.Cartridges.VinhetasFolderPath,
             TrilhasRootFolder = _persistedSettings.Cartridges.TrilhasFolderPath,
+            VideosRootFolder = _persistedSettings.Cartridges.VideosFolderPath,
             GcFieldLayout = _persistedSettings.Gc.FieldLayout,
             BackgroundArtPresets = _persistedSettings.BackgroundArtPresets,
         };
@@ -1553,7 +1554,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 index + 1,
                 lauda.Title,
                 TryParseDurationPlanned(lauda.DurationPlanned),
-                string.IsNullOrWhiteSpace(lauda.FileName) ? string.Empty : Path.Combine(edition.FolderPath, lauda.FileName),
+                ResolveLaudaLoadTarget(lauda, edition),
                 isCurrent: index == 0,
                 isNext: index == 1,
                 tpText: lauda.TpText,
@@ -1594,6 +1595,27 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         return TimeSpan.TryParseExact(durationPlanned.Trim(), new[] { "mm\\:ss", "hh\\:mm\\:ss", "h\\:mm\\:ss" }, CultureInfo.InvariantCulture, out var parsed)
             ? parsed
             : null;
+    }
+
+    /// <summary>
+    /// Sprint NDI/URL-Lauda (2026-12-18): o que vira <see cref="PlaylistItemViewModel.FilePath"/> —
+    /// de onde <see cref="DeckViewModel.Load"/> (via <see cref="LoadIntoDeck"/>) vai carregar esta
+    /// Lauda. Prioridade: VT por upload (<see cref="PlaylistLaudaRecord.FileName"/>, caminho local de
+    /// sempre, combinado com a pasta da Edição) primeiro, se existir; senão, a URL de vídeo direta
+    /// (<see cref="PlaylistLaudaRecord.VideoUrl"/>, ver comentário completo em
+    /// <c>Core.PlaylistLauda.VideoUrl</c>) — carregada pelas MESMAS rotas de sempre, já que
+    /// <see cref="DeckViewModel.Load"/>/<see cref="Engine.PlaybackEngine.Load"/> detectam sozinhos se
+    /// o texto recebido é uma URL http/https ou um caminho local (ver comentário completo lá); senão,
+    /// vazio (Lauda sem nenhum conteúdo de vídeo carregável — ex.: Entrevista ao vivo).
+    /// </summary>
+    private static string ResolveLaudaLoadTarget(PlaylistLaudaRecord lauda, PlaylistEditionRecord edition)
+    {
+        if (!string.IsNullOrWhiteSpace(lauda.FileName))
+        {
+            return Path.Combine(edition.FolderPath, lauda.FileName);
+        }
+
+        return lauda.VideoUrl ?? string.Empty;
     }
 
     /// <summary>

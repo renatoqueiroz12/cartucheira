@@ -34,6 +34,16 @@ public sealed class SystemHostSettings
     public string? TrilhasRootFolder { get; set; }
 
     /// <summary>
+    /// Espelho de <see cref="CartridgeSettingsSnapshot.VideosFolderPath"/>. Sprint Vídeos-Painel
+    /// (2026-12-18, pedido do usuário: "janela videos... mesmo conceito de vinehtas para fazer os
+    /// cadastros no dashboard") — terceiro banco de cartuchos (vídeo/imagem/NDI/URL), registrado na
+    /// dashboard com <c>bankKey="videos"</c> igual Vinhetas/Trilhas (ver
+    /// SystemDashboardCoordinator). Por enquanto só cadastro (upload/organização) — disparo/saída
+    /// ainda não tem engine dedicada, ver roteiro no projeto.
+    /// </summary>
+    public string? VideosRootFolder { get; set; }
+
+    /// <summary>
     /// Espelho de <see cref="GcSettingsSnapshot.FieldLayout"/> — só os NOMES importam pro SystemHost
     /// (usados pra travar quais chaves um Programa/Lauda pode gravar em `DefaultGcFields`/`GcFields`,
     /// ver `FilterGcFieldsToGlobalFieldLayout` no coordinator novo); X/Y/Width/Height/FontSizePt

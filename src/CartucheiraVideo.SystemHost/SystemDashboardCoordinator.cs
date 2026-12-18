@@ -118,6 +118,10 @@ public sealed class SystemDashboardCoordinator : IDisposable
                  {
                      ("vinhetas", () => _getSettings().VinhetasRootFolder),
                      ("trilhas", () => _getSettings().TrilhasRootFolder),
+                     // Sprint Vídeos-Painel (2026-12-18): terceiro banco, mesma lógica genérica —
+                     // cadastro (upload/organização) já funciona; disparo/saída ainda não (sem
+                     // engine dedicada ainda, ver roteiro no projeto).
+                     ("videos", () => _getSettings().VideosRootFolder),
                  })
         {
             host.RegisterApiRoute("GET", $"/api/cartucheira/{bankKey}/programs", (_, _, user) => HandleListCartucheiraPrograms(getRootFolder(), user));
@@ -521,7 +525,8 @@ public sealed class SystemDashboardCoordinator : IDisposable
             request.TpText,
             request.OffText,
             request.DurationPlanned,
-            request.Notes);
+            request.Notes,
+            request.VideoUrl);
 
         if (!ok || lauda is null)
         {
@@ -566,7 +571,8 @@ public sealed class SystemDashboardCoordinator : IDisposable
             request.TpText,
             request.OffText,
             request.DurationPlanned,
-            request.Notes);
+            request.Notes,
+            request.VideoUrl);
 
         if (!ok || lauda is null)
         {
@@ -840,7 +846,8 @@ public sealed class SystemDashboardCoordinator : IDisposable
         lauda.DurationPlanned,
         lauda.Duration,
         lauda.Status,
-        lauda.Notes);
+        lauda.Notes,
+        lauda.VideoUrl);
 
     private static string? ParseQueryValue(string? queryString, string key)
     {
@@ -887,7 +894,8 @@ public sealed class SystemDashboardCoordinator : IDisposable
         string? TpText,
         string? OffText,
         string? DurationPlanned,
-        string? Notes);
+        string? Notes,
+        string? VideoUrl = null);
 
     private sealed record ReorderLaudasRequest(string? ProgramId, string? EditionId, List<string>? OrderedIds);
 
@@ -906,7 +914,8 @@ public sealed class SystemDashboardCoordinator : IDisposable
         string? DurationPlanned,
         string? Duration,
         string Status,
-        string? Notes);
+        string? Notes,
+        string? VideoUrl);
 
     private sealed record CreateLaudaRequest(
         string? ProgramId,
@@ -917,7 +926,8 @@ public sealed class SystemDashboardCoordinator : IDisposable
         string? TpText,
         string? OffText,
         string? DurationPlanned,
-        string? Notes);
+        string? Notes,
+        string? VideoUrl = null);
 
     private sealed record UploadResultDto(string FileName);
 

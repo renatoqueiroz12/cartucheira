@@ -209,6 +209,16 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         DeckB = new DeckViewModel("DECK 2", libVlc, OnDeckPlay, OnDeckPause, OnDeckStop, OnDeckMediaEnded, OnDeckError, SetStatus, ResolveLivewireOutput, GetLivewireNetworkInterfaceIp, GetActiveBackgroundArtPath, OnDeckPreview, OnDeckPreviewEnd);
         Decks = new[] { DeckA, DeckB };
 
+        // Sprint Vídeos-Botoneira (2026-12-19): "Deck 3" conceitual — motor de saída PRÓPRIO e
+        // independente do canal "Vídeos" (decisão confirmada pelo usuário por pergunta direta: "Sim,
+        // saída própria e independente"; "Um canal só, igual Vinhetas/Trilhas hoje"). Reaproveita a
+        // MESMA classe DeckViewModel já testada em produção pra Deck 1/Deck 2 — zero código novo de
+        // NDI/vMix/Tela, decisão de engenharia desta sprint pra não acrescentar código novo "de
+        // risco" num projeto com histórico real de crashes justamente nessa área. Sem onPreview/
+        // onPreviewEnd (nulo, aceitos pelo construtor) — a botoneira de Vídeos nunca expõe Preview,
+        // só Tocar/Parar (ver VideoBankViewModel.PlayPad).
+        VideosChannel = new DeckViewModel("VÍDEOS", libVlc, OnVideosPlay, OnVideosPause, OnVideosStop, OnVideosMediaEnded, OnVideosError, SetStatus, ResolveLivewireOutput, GetLivewireNetworkInterfaceIp, GetActiveBackgroundArtPath);
+
         // Sprint Teleprompter (2026-11-16): precisa de DeckA/DeckB já construídos (acima) — ver
         // InitializeAfterMainWindowShown pra quando a janela/motor de voz realmente ligam (mesmo
         // motivo de RefreshScreenOutputs/RefreshBackgroundArt não rodarem aqui no construtor).
@@ -223,6 +233,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
         SettingsMapper.ApplyToDeck(_persistedSettings.DeckA, DeckA);
         SettingsMapper.ApplyToDeck(_persistedSettings.DeckB, DeckB);
+        SettingsMapper.ApplyToDeck(_persistedSettings.DeckVideos, VideosChannel);
 
         // Sprint Arte-de-Fundo (2026-11-10): ApplyToDeck acima só escreve DomainDeck.UseBackgroundArt
         // — não passa por State nenhuma vez (o Deck começa e continua em Cue), então o gatilho normal
@@ -251,6 +262,13 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             new("Trilhas", SetStatus, (path, color, loop) => PersistCartridgeOverride(_persistedSettings.Cartridges.TrilhasOverrides, path, color, loop),
                 ResolveLivewireOutput, GetLivewireNetworkInterfaceIp)
         };
+
+        // Sprint Vídeos-Botoneira (2026-12-19): terceiro banco, motor próprio (VideosChannel, acima)
+        // em vez de um Engine.AudioEngine — ver comentário de classe em VideoBankViewModel pro
+        // porquê de não reaproveitar AudioBankViewModel por inteiro (muita coisa específica de
+        // áudio/Livewire/crossfade que não foi pedida pro Vídeos).
+        VideosBank = new VideoBankViewModel("Vídeos", VideosChannel, SetStatus);
+
         ReloadCartridgeBanksFromSettings();
 
         // Sprint Livewire-3 (2026-09-13): sobe o anunciador já na construção, mesmo sem nenhuma
@@ -421,6 +439,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         DeckA.RefreshBackgroundArt();
         DeckB.RefreshBackgroundArt();
 
+        // Sprint Vídeos-Botoneira (2026-12-19): mesmo motivo/mesmo lugar dos dois pares acima —
+        // VideosChannel é um DeckViewModel igual DeckA/DeckB, mesma restrição de precisar da
+        // MainWindow já aberta pra avaliar Tela/Arte de Fundo com segurança.
+        VideosChannel.RefreshScreenOutputs();
+        VideosChannel.RefreshBackgroundArt();
+
         // Sprint Teleprompter (2026-11-16): mesmo motivo/mesmo lugar dos dois pares acima — a
         // checagem de "nunca abrir no monitor do operador" (ver TeleprompterViewModel.RefreshWindow)
         // só funciona depois da MainWindow já estar em Application.Current.Windows.
@@ -447,13 +471,21 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// arquitetura/versao-atual.md (doc do projeto) pro numero mais recente entregue, fonte de
     /// verdade entre sessoes.
     /// </summary>
-    public string VersionLabel => "v1.0.121";
+    public string VersionLabel => "v1.0.122";
 
     public DeckViewModel DeckA { get; }
 
     public DeckViewModel DeckB { get; }
 
     public IReadOnlyList<DeckViewModel> Decks { get; }
+
+    /// <summary>
+    /// Sprint Vídeos-Botoneira (2026-12-19): "Deck 3" conceitual — motor de saída próprio e
+    /// independente do painel "Vídeos" (ver comentário completo no construtor, logo depois de
+    /// DeckB). Nunca exposto na UI de Decks (Deck 1/Deck 2) — só usado internamente por
+    /// <see cref="VideosBank"/>.
+    /// </summary>
+    public DeckViewModel VideosChannel { get; }
 
     /// <summary>
     /// Bancos de botoes da Botoneira (audio-only). Desde a conversao pro mockup v8, os DOIS bancos
@@ -469,6 +501,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     /// <summary>Metade direita da Botoneira — sempre <c>Banks[1]</c>.</summary>
     public AudioBankViewModel TrilhasBank => Banks[1];
+
+    /// <summary>Sprint Vídeos-Botoneira (2026-12-19): terceira botoneira, faixa própria abaixo de Vinhetas/Trilhas (ver MainWindow.xaml) — motor em <see cref="VideosChannel"/>.</summary>
+    public VideoBankViewModel VideosBank { get; }
 
     /// <summary>Status (visual) das integrações vMix/Resolume exibido na barra superior.</summary>
     public ObservableCollection<NdiOutputStatusViewModel> NdiOutputs { get; }
@@ -817,7 +852,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             }
         }
 
-        var settingsViewModel = new SettingsViewModel(DeckA, DeckB, _settingsStore, _persistedSettings, SetStatus, _teleprompter, _gc);
+        var settingsViewModel = new SettingsViewModel(DeckA, DeckB, VideosChannel, _settingsStore, _persistedSettings, SetStatus, _teleprompter, _gc);
         _settingsWindow = new SettingsWindow(settingsViewModel) { Owner = Application.Current?.MainWindow };
         _settingsWindow.Closed += (_, _) =>
         {
@@ -906,6 +941,13 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         TrilhasBank.SetCrossfadeDuration(cartridges.TrilhasCrossfadeMs);
         TrilhasBank.SetRootFolder(cartridges.TrilhasFolderPath);
         TrilhasBank.LoadOverrides(cartridges.TrilhasOverrides);
+
+        // Sprint Vídeos-Botoneira (2026-12-19): sem SetOutputDevice/SetCrossfadeDuration/LoadOverrides
+        // — o Vídeos não tem dispositivo de áudio próprio nem crossfade nem override de cor/loop
+        // nesta sprint (ver comentário de classe em VideoBankViewModel). Reaproveita o mesmo campo
+        // persistido da dashboard (VideosFolderPath, cadastrado na v1.0.121) que já existia antes
+        // desta sprint, só sem leitor nenhum até agora.
+        VideosBank.SetRootFolder(cartridges.VideosFolderPath);
     }
 
     /// <summary>
@@ -1433,6 +1475,50 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     private void OnDeckError(DeckViewModel deck, string message) =>
         StatusMessage = $"Erro no {deck.Name}: {message}";
 
+    /// <summary>
+    /// Sprint Vídeos-Botoneira (2026-12-19): callbacks do canal <see cref="VideosChannel"/> —
+    /// DELIBERADAMENTE mais enxutos que os equivalentes <c>OnDeck*</c> acima. Reaproveitam só
+    /// <see cref="DeckViewModel.BringScreenOutputsToFront"/>/<see cref="DeckViewModel.TriggerVMixOnPlay"/>/
+    /// <see cref="DeckViewModel.TriggerVMixOnEnd"/> (as mesmas rotinas de saída de Deck 1/Deck 2, sem
+    /// reescrever nada de NDI/vMix/Tela) e sincronizam a UI de <see cref="VideosBank"/>
+    /// (<see cref="VideoBankViewModel.NotifyChannelStopped"/>) quando o canal termina/erra sozinho,
+    /// sem nenhum clique no cartucho. Nenhum dos acoplamentos de Deck 1/Deck 2 é reaproveitado de
+    /// propósito — GC, UDP de saída, pausa automática da Cartucheira e avanço automático da Playlist
+    /// não foram pedidos pro Vídeos nesta sprint, e trazê-los de brinde arriscaria um acoplamento
+    /// confuso sem necessidade real (ex.: o painel de Vídeos pausando a Cartucheira de Vinhetas
+    /// ninguém pediu).
+    /// </summary>
+    private void OnVideosPlay(DeckViewModel deck)
+    {
+        StatusMessage = $"{deck.Name} tocando \"{deck.LoadedFileName}\".";
+        deck.BringScreenOutputsToFront();
+        deck.TriggerVMixOnPlay();
+    }
+
+    private void OnVideosPause(DeckViewModel deck) =>
+        StatusMessage = $"{deck.Name} pausado.";
+
+    private void OnVideosStop(DeckViewModel deck)
+    {
+        StatusMessage = $"{deck.Name} parado.";
+        deck.TriggerVMixOnEnd();
+        VideosBank.NotifyChannelStopped();
+    }
+
+    private void OnVideosMediaEnded(DeckViewModel deck)
+    {
+        StatusMessage = $"{deck.Name} terminou \"{deck.LoadedFileName}\".";
+        deck.TriggerVMixOnEnd();
+        VideosBank.NotifyChannelStopped();
+    }
+
+    private void OnVideosError(DeckViewModel deck, string message)
+    {
+        StatusMessage = $"Erro no {deck.Name}: {message}";
+        deck.TriggerVMixOnEnd();
+        VideosBank.NotifyChannelStopped();
+    }
+
     private void OnPlaylistItemActivated(PlaylistItemViewModel item)
     {
         var target = PickTargetDeckForDoubleClick();
@@ -1668,6 +1754,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     {
         DeckA.Dispose();
         DeckB.Dispose();
+        VideosChannel.Dispose();
         VinhetasBank.Dispose();
         TrilhasBank.Dispose();
 

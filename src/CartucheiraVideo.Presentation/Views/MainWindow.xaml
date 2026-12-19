@@ -827,6 +827,154 @@
             </Grid>
         </Border>
 
+        <!--
+            Sprint Vídeos-Botoneira (2026-12-19): nova faixa pro painel "Vídeos" — terceira
+            botoneira, abaixo de Vinhetas/Trilhas (que ficam exatamente como estavam, ver Border
+            acima, sem nenhuma mudança). Decisão de layout: faixa própria, largura cheia, em vez de
+            tentar encaixar uma terceira coluna na Grid de 3 colunas (*/Auto/*) do bloco acima — essa
+            Grid foi desenhada só pra duas metades iguais, sem espaço sobrando pra uma terceira
+            coluna igual sem apertar Vinhetas/Trilhas. Declarada DEPOIS do Border de Vinhetas/Trilhas
+            (DockPanel empilha Dock="Bottom" de fora pra dentro, na ordem declarada) — fica
+            encaixada entre o conteúdo principal e a faixa de Vinhetas/Trilhas, que continua na
+            borda inferior de sempre.
+
+            Mesma estrutura visual (cabeçalho com ícone + título + contagem + botões Voltar/
+            Renomear/Recarregar, barra "Nada tocando"/cronômetro sempre visível, grade de Programas/
+            Cartuchos com UniformGrid+ItemCountToColumns) da metade Vinhetas/Trilhas acima, só numa
+            StackPanel única (sem dividir em metades, já que é uma botoneira só — "um canal só"
+            confirmado pelo usuário) — DataContext direto em VideosBank (VideoBankViewModel, motor
+            próprio "Deck 3" por trás, ver MainViewModel.VideosChannel).
+        -->
+        <Border DockPanel.Dock="Bottom" Margin="16,0,16,16" Background="{DynamicResource Brush.Bg3}"
+                BorderBrush="{DynamicResource Brush.Line}" BorderThickness="1" CornerRadius="8" Padding="16,12,16,14"
+                Effect="{DynamicResource Effect.CardShadow}">
+            <StackPanel DataContext="{Binding VideosBank}">
+                <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
+                        <Path Data="{StaticResource Icon.Waveform}" Stroke="{DynamicResource Brush.Blue}" StrokeThickness="1.6"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="15" Height="15" Stretch="Uniform" Margin="0,0,6,0" />
+                        <TextBlock Text="{Binding HeaderTitle}" FontSize="{StaticResource FontSize.MainSectionLabel}" FontWeight="Bold" Foreground="{DynamicResource Brush.TextHi}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <TextBlock Grid.Column="1" Text="{Binding CountLabel}" FontSize="{StaticResource FontSize.SmallMain}" Foreground="{DynamicResource Brush.TextLow}" VerticalAlignment="Center" />
+                    <Button Grid.Column="3" Content="Voltar" Command="{Binding BackCommand}" Margin="0,0,6,0"
+                            Visibility="{Binding IsInsideProgram, Converter={StaticResource BoolToVis}}" />
+                    <Button Grid.Column="4" Content="Renomear" Command="{Binding RenameCommand}" Margin="0,0,6,0" />
+                    <Button Grid.Column="5" Content="Recarregar" Command="{Binding ReloadCommand}" />
+                </Grid>
+                <!-- Barra de execução — mesma estrutura de Vinhetas/Trilhas acima, ver comentário lá. -->
+                <Border Background="{DynamicResource Brush.Bg4}" CornerRadius="6" Padding="10,8" Margin="0,0,0,8">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                            <TextBlock FontSize="{StaticResource FontSize.SmallMain}" FontWeight="Bold" TextTrimming="CharacterEllipsis">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Text" Value="{Binding NowPlaying.Name}" />
+                                        <Setter Property="Foreground" Value="{DynamicResource Brush.TextHi}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasNowPlaying}" Value="False">
+                                                <Setter Property="Text" Value="Nada tocando" />
+                                                <Setter Property="Foreground" Value="{DynamicResource Brush.TextFaint}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <ProgressBar Value="{Binding NowPlaying.Progress, Mode=OneWay}" Minimum="0" Maximum="100"
+                                         Height="6" Margin="0,4,0,0" Foreground="{DynamicResource Brush.OnAir}" />
+                        </StackPanel>
+
+                        <!-- Cronômetro — badge escuro com contagem regressiva ao vivo. -->
+                        <Border Grid.Column="1" Background="{DynamicResource Brush.Bg0}" CornerRadius="4" Padding="10,4" Margin="10,0,0,0" VerticalAlignment="Center">
+                            <TextBlock FontSize="{StaticResource FontSize.MainSectionLabel}" FontWeight="Black" FontFamily="Consolas" HorizontalAlignment="Center">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Text" Value="{Binding NowPlaying.DurationDisplay}" />
+                                        <Setter Property="Foreground" Value="{DynamicResource Brush.TextHi}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasNowPlaying}" Value="False">
+                                                <Setter Property="Text" Value="00:00" />
+                                                <Setter Property="Foreground" Value="{DynamicResource Brush.TextFaint}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Border>
+                    </Grid>
+                </Border>
+                <Grid MinHeight="232">
+                    <!-- Nível raiz: lista de programas. -->
+                    <Grid Visibility="{Binding IsInsideProgram, Converter={StaticResource InverseBoolToVis}}">
+                        <TextBlock Text="Nenhum programa encontrado — verifique a pasta raiz em Configurações → Cartucheira."
+                                   Visibility="{Binding HasPrograms, Converter={StaticResource InverseBoolToVis}}"
+                                   Foreground="{DynamicResource Brush.TextFaint}" FontSize="{StaticResource FontSize.SmallMain}"
+                                   TextWrapping="Wrap" VerticalAlignment="Top" />
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="232" Background="Transparent"
+                                      Visibility="{Binding HasPrograms, Converter={StaticResource BoolToVis}}">
+                            <ItemsControl ItemsSource="{Binding Programs}"
+                                          VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <UniformGrid Columns="{Binding Programs.Count, Converter={StaticResource ItemCountToColumns}}" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Command="{Binding OpenCommand}" Margin="6" Height="104" Style="{StaticResource Theme.ProgramCard}" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Grid>
+                    <!-- Dentro de um programa: cartuchos de vídeo dele. -->
+                    <Grid Visibility="{Binding IsInsideProgram, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="Nenhum cartucho de vídeo encontrado nesta pasta."
+                                   Visibility="{Binding HasButtons, Converter={StaticResource InverseBoolToVis}}"
+                                   Foreground="{DynamicResource Brush.TextFaint}" FontSize="{StaticResource FontSize.SmallMain}"
+                                   TextWrapping="Wrap" VerticalAlignment="Top" />
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="232" Background="Transparent"
+                                      Visibility="{Binding HasButtons, Converter={StaticResource BoolToVis}}">
+                            <ItemsControl ItemsSource="{Binding Buttons}"
+                                          VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <UniformGrid Columns="{Binding Buttons.Count, Converter={StaticResource ItemCountToColumns}}" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <!--
+                                            Sprint Vídeos-Botoneira (2026-12-19): SEM o
+                                            PreviewMouseRightButtonDown/ContextMenuOpening/ContextMenu
+                                            de Cor/Loop que Vinhetas/Trilhas têm acima — cartuchos de
+                                            Vídeos não suportam override de cor/loop nesta sprint
+                                            (VideoBankViewModel passa callbacks vazios pro
+                                            VtButtonViewModel, ver comentário na classe). Só
+                                            PlayAudioCommand (toca/para — VtButtonViewModel é 100%
+                                            genérico, não é só áudio apesar do nome).
+                                        -->
+                                        <Button Command="{Binding PlayAudioCommand}" Margin="6" Height="104" Style="{StaticResource Theme.PadButton}" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Grid>
+                </Grid>
+            </StackPanel>
+        </Border>
+
         <!-- Conteudo: Decks (esquerda) | Explorer (direita) — 50/50 (mockup v8, nota #7). -->
         <Grid>
             <Grid.ColumnDefinitions>

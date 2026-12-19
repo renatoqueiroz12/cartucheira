@@ -17,6 +17,17 @@ public sealed class AppSettingsSnapshot
 
     public DeckSettingsSnapshot DeckB { get; set; } = new();
 
+    /// <summary>
+    /// Sprint Vídeos-Botoneira (2026-12-19): configuração persistida do canal de saída do painel
+    /// "Vídeos" (NDI/Tela/vMix próprios — "Deck 3" conceitual, confirmado antes pelo usuário via
+    /// pergunta direta: "Sim, saída própria e independente" e "Um canal só, igual Vinhetas/Trilhas
+    /// hoje"). Reaproveita o mesmo DTO <see cref="DeckSettingsSnapshot"/> usado por
+    /// <see cref="DeckA"/>/<see cref="DeckB"/> — campos de Automação/Resolume/Comando Externo ficam
+    /// sem uso nesta sprint (a tela de Configuração do canal de Vídeos expõe o mesmo painel completo
+    /// de Deck, "igual o deck" nas palavras do usuário), mas não custam nada guardados vazios.
+    /// </summary>
+    public DeckSettingsSnapshot DeckVideos { get; set; } = new();
+
     /// <summary>Configuração da Cartucheira (Vinhetas/Trilhas) — Sprint Cartucheira (2026-08-09).</summary>
     public CartridgeSettingsSnapshot Cartridges { get; set; } = new();
 

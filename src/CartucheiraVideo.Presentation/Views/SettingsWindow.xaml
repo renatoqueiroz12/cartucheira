@@ -107,6 +107,17 @@
                             </Style>
                         </Button.Style>
                     </Button>
+                    <Button Content="Vídeos" Command="{Binding SelectVideosCommand}" Margin="0,0,0,4">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource Theme.SettingsNavButton}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsVideosSelected}" Value="True">
+                                        <Setter Property="Tag" Value="Active" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
                     <Button Content="Cartucheira" Command="{Binding SelectCartridgesCommand}" Margin="0,0,0,4">
                         <Button.Style>
                             <Style TargetType="Button" BasedOn="{StaticResource Theme.SettingsNavButton}">
@@ -199,6 +210,9 @@
                 </Border>
                 <Border Visibility="{Binding IsDeck2Selected, Converter={StaticResource BoolToVis}}">
                     <views:DeckSettingsPanel DataContext="{Binding Deck2Settings}" />
+                </Border>
+                <Border Visibility="{Binding IsVideosSelected, Converter={StaticResource BoolToVis}}">
+                    <views:DeckSettingsPanel DataContext="{Binding VideosSettings}" />
                 </Border>
                 <Border Visibility="{Binding IsCartridgesSelected, Converter={StaticResource BoolToVis}}">
                     <views:CartridgeSettingsPanel DataContext="{Binding CartridgeSettings}" />

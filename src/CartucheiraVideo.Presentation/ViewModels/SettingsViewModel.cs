@@ -42,6 +42,7 @@ public sealed class SettingsViewModel : ViewModelBase
     {
         Deck1,
         Deck2,
+        Videos,
         Cartridges,
         LivewireOutputs,
         NdiNetwork,
@@ -53,6 +54,7 @@ public sealed class SettingsViewModel : ViewModelBase
 
     private readonly DeckViewModel _deckA;
     private readonly DeckViewModel _deckB;
+    private readonly DeckViewModel _videosChannel;
     private readonly SettingsStore _settingsStore;
     private readonly AppSettingsSnapshot _currentSnapshot;
     private readonly Action<string> _onStatus;
@@ -64,6 +66,7 @@ public sealed class SettingsViewModel : ViewModelBase
     public SettingsViewModel(
         DeckViewModel deckA,
         DeckViewModel deckB,
+        DeckViewModel videosChannel,
         SettingsStore settingsStore,
         AppSettingsSnapshot currentSnapshot,
         Action<string> onStatus,
@@ -72,6 +75,7 @@ public sealed class SettingsViewModel : ViewModelBase
     {
         _deckA = deckA ?? throw new ArgumentNullException(nameof(deckA));
         _deckB = deckB ?? throw new ArgumentNullException(nameof(deckB));
+        _videosChannel = videosChannel ?? throw new ArgumentNullException(nameof(videosChannel));
         _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
         _currentSnapshot = currentSnapshot ?? throw new ArgumentNullException(nameof(currentSnapshot));
         _onStatus = onStatus ?? throw new ArgumentNullException(nameof(onStatus));
@@ -103,6 +107,12 @@ public sealed class SettingsViewModel : ViewModelBase
         Deck1Settings = new DeckSettingsViewModel(deckA, currentSnapshot.DeckA, SharedUdpPort, LivewireOutputsSettings.Outputs, ScreenLayoutSettings);
         Deck2Settings = new DeckSettingsViewModel(deckB, currentSnapshot.DeckB, SharedUdpPort, LivewireOutputsSettings.Outputs, ScreenLayoutSettings);
 
+        // Sprint Vídeos-Botoneira (2026-12-19): terceira aba estilo Deck, "igual o deck" nas palavras
+        // do usuário — reaproveita a MESMA DeckSettingsViewModel/DeckSettingsPanel.xaml de Deck 1/
+        // Deck 2 (zero XAML novo, ver comentário de classe em VideoBankViewModel), só com o terceiro
+        // DeckViewModel (VideosChannel) e o terceiro DeckSettingsSnapshot (DeckVideos) no lugar.
+        VideosSettings = new DeckSettingsViewModel(videosChannel, currentSnapshot.DeckVideos, SharedUdpPort, LivewireOutputsSettings.Outputs, ScreenLayoutSettings);
+
         CartridgeSettings = new CartridgeSettingsViewModel(currentSnapshot.Cartridges, SharedUdpPort, LivewireOutputsSettings.Outputs);
 
         // Sprint NDI-Placa-de-Rede (2026-09-13): sem lista compartilhada com nenhuma outra seção —
@@ -128,6 +138,7 @@ public sealed class SettingsViewModel : ViewModelBase
 
         SelectDeck1Command = new RelayCommand(_ => SelectedSection = Section.Deck1);
         SelectDeck2Command = new RelayCommand(_ => SelectedSection = Section.Deck2);
+        SelectVideosCommand = new RelayCommand(_ => SelectedSection = Section.Videos);
         SelectCartridgesCommand = new RelayCommand(_ => SelectedSection = Section.Cartridges);
         SelectLivewireOutputsCommand = new RelayCommand(_ => SelectedSection = Section.LivewireOutputs);
         SelectNdiNetworkCommand = new RelayCommand(_ => SelectedSection = Section.NdiNetwork);
@@ -147,6 +158,9 @@ public sealed class SettingsViewModel : ViewModelBase
 
     /// <summary>Configurações do Deck 2 — ver <see cref="Deck1Settings"/>.</summary>
     public DeckSettingsViewModel Deck2Settings { get; }
+
+    /// <summary>Sprint Vídeos-Botoneira (2026-12-19): configurações do canal de saída do painel "Vídeos" ("Deck 3" conceitual) — mesmo painel completo de Deck 1/Deck 2, ver <see cref="Deck1Settings"/>.</summary>
+    public DeckSettingsViewModel VideosSettings { get; }
 
     /// <summary>Configurações da Cartucheira (Vinhetas/Trilhas) — dispositivo de áudio, pasta de origem, comando externo (Sprint Cartucheira).</summary>
     public CartridgeSettingsViewModel CartridgeSettings { get; }
@@ -181,6 +195,7 @@ public sealed class SettingsViewModel : ViewModelBase
             {
                 OnPropertyChanged(nameof(IsDeck1Selected));
                 OnPropertyChanged(nameof(IsDeck2Selected));
+                OnPropertyChanged(nameof(IsVideosSelected));
                 OnPropertyChanged(nameof(IsCartridgesSelected));
                 OnPropertyChanged(nameof(IsLivewireOutputsSelected));
                 OnPropertyChanged(nameof(IsNdiNetworkSelected));
@@ -195,6 +210,8 @@ public sealed class SettingsViewModel : ViewModelBase
     public bool IsDeck1Selected => SelectedSection == Section.Deck1;
 
     public bool IsDeck2Selected => SelectedSection == Section.Deck2;
+
+    public bool IsVideosSelected => SelectedSection == Section.Videos;
 
     public bool IsCartridgesSelected => SelectedSection == Section.Cartridges;
 
@@ -213,6 +230,8 @@ public sealed class SettingsViewModel : ViewModelBase
     public ICommand SelectDeck1Command { get; }
 
     public ICommand SelectDeck2Command { get; }
+
+    public ICommand SelectVideosCommand { get; }
 
     public ICommand SelectCartridgesCommand { get; }
 
@@ -235,9 +254,11 @@ public sealed class SettingsViewModel : ViewModelBase
     {
         Deck1Settings.ApplyTo(_deckA);
         Deck2Settings.ApplyTo(_deckB);
+        VideosSettings.ApplyTo(_videosChannel);
 
         _currentSnapshot.DeckA = SettingsMapper.ToSnapshot(Deck1Settings);
         _currentSnapshot.DeckB = SettingsMapper.ToSnapshot(Deck2Settings);
+        _currentSnapshot.DeckVideos = SettingsMapper.ToSnapshot(VideosSettings);
         CartridgeSettings.ApplyTo(_currentSnapshot.Cartridges);
         LivewireOutputsSettings.ApplyTo(_currentSnapshot);
         ScreenLayoutSettings.ApplyTo(_currentSnapshot);
@@ -260,9 +281,11 @@ public sealed class SettingsViewModel : ViewModelBase
         // avaliação.
         _deckA.RefreshScreenOutputs();
         _deckB.RefreshScreenOutputs();
+        _videosChannel.RefreshScreenOutputs();
 
         _deckA.RefreshBackgroundArt();
         _deckB.RefreshBackgroundArt();
+        _videosChannel.RefreshBackgroundArt();
 
         // Sprint Teleprompter (2026-11-16): mesmo papel de RefreshScreenOutputs/RefreshBackgroundArt
         // acima — abre/fecha/reposiciona a janela de saída e aplica tela/espelho/microfone/voz

@@ -113,6 +113,19 @@ public sealed class PlaybackEngine : IDisposable
     private const int AspectRatioParseTimeoutMs = 1500;
 
     /// <summary>
+    /// Sprint NDI/URL-Lauda (2026-12-18): mesmo parse de <see cref="AspectRatioParseTimeoutMs"/>, só
+    /// que pra uma Lauda carregada por URL direta (<c>Core.PlaylistLauda.VideoUrl</c>) — ver
+    /// comentário completo em <see cref="Load"/>/<see cref="ComputeLetterboxSize"/>. Usa
+    /// <c>MediaParseOptions.ParseNetwork</c> em vez de <c>ParseLocal</c> nesse caso (precisa de uma
+    /// ida-e-volta de rede real pra ler os cabeçalhos do arquivo remoto, ao contrário do parse local
+    /// que só lê um arquivo já no disco) — timeout mais folgado de propósito, pra não recusar
+    /// prematuramente uma URL só um pouco mais lenta que o disco local. Falha honesta de qualquer
+    /// forma (mesmo contrato de <see cref="ComputeLetterboxSize"/>): se estourar mesmo assim, cai pro
+    /// canvas inteiro/duração desconhecida, nunca trava o Load.
+    /// </summary>
+    private const int UrlAspectRatioParseTimeoutMs = 4000;
+
+    /// <summary>
     /// Sprint NDI-audio-video-clock-lock-hotfix (2026-09-12): intervalo do timer que le
     /// <see cref="_framePlayer"/>.Time FORA de qualquer callback do LibVLC (ver
     /// <see cref="PollFramePlayerPosition"/> pro motivo desta mudanca — corrige um travamento real
@@ -196,6 +209,18 @@ public sealed class PlaybackEngine : IDisposable
 
     /// <summary>Caminho do ultimo arquivo carregado — guardado so pro modo sem-corte poder recriar a Media do slot em standby quando chegar a vez dele (ver <see cref="ArmStandbySlotA"/>/<see cref="ArmStandbySlotB"/>), sem precisar que o chamador passe o caminho de novo.</summary>
     private string? _currentFilePath;
+
+    /// <summary>
+    /// Sprint NDI/URL-Lauda (2026-12-18): true quando a ultima fonte passada pra <see cref="Load"/> e
+    /// uma URL absoluta http/https (Lauda carregada por <c>Core.PlaylistLauda.VideoUrl</c>, em vez de
+    /// um caminho de arquivo local) — detectado uma unica vez, logo no inicio de <see cref="Load"/>,
+    /// e usado dali em diante nesse mesmo Load (checagem de arquivo corrompido, FromType da Media,
+    /// opcoes de parse/timeout, e se tenta ou nao alimentar <see cref="_audioCapture"/>). Mantido
+    /// como campo (nao variavel local) porque <see cref="ComputeLetterboxSize"/>, chamado de dentro
+    /// de <see cref="ConfigureFrameFormat"/> um pouco mais adiante no mesmo Load, tambem precisa
+    /// saber disso sem precisar de mais um parametro encadeado por tres metodos.
+    /// </summary>
+    private bool _isCurrentSourceUrl;
 
     /// <summary>
     /// Lida uma UNICA vez, no construtor, da variavel de ambiente <c>CARTUCHEIRA_SEAMLESS_LOOP</c>
@@ -775,6 +800,15 @@ public sealed class PlaybackEngine : IDisposable
             throw new ArgumentException("Caminho do arquivo nao pode ser vazio.", nameof(filePath));
         }
 
+        // Sprint NDI/URL-Lauda (2026-12-18): detectado uma unica vez, logo no inicio — ver
+        // comentario completo do campo _isCurrentSourceUrl. Criterio deliberadamente estrito (URI
+        // ABSOLUTA de esquema http/https) — qualquer caminho local (inclusive um caminho relativo
+        // "esquisito" que por acaso contenha "://") cai no mesmo comportamento de sempre, sem
+        // nenhuma mudanca. Uma Lauda sem FileName nem VideoUrl nunca chega aqui (MainViewModel so
+        // chama Load com uma string nao-vazia).
+        _isCurrentSourceUrl = Uri.TryCreate(filePath, UriKind.Absolute, out var parsedSourceUri)
+            && (parsedSourceUri.Scheme == Uri.UriSchemeHttp || parsedSourceUri.Scheme == Uri.UriSchemeHttps);
+
         // Fix v1.0.61 (2026-11-12): incidente real — usuario carregou um .mov com o cabecalho do
         // container corrompido ("PARADISE - DISNEY_OK.mov", confirmado por ele mesmo que nem o
         // Windows Media Player abre o mesmo arquivo) e o processo inteiro fechava com acesso
@@ -783,11 +817,22 @@ public sealed class PlaybackEngine : IDisposable
         // sprint-2026-11-12-protecao-arquivo-corrompido.md). Esta checagem roda ANTES de tocar em
         // qualquer estado dos players — ver comentario completo de
         // <see cref="TryValidateMediaIsPlayable"/> pro racional.
-        if (!TryValidateMediaIsPlayable(filePath, out var invalidReason))
+        //
+        // Sprint NDI/URL-Lauda (2026-12-18): pulada por completo quando a fonte e uma URL — a
+        // checagem le bytes via File.OpenRead, que nem se aplica a uma URL de rede (sempre falharia
+        // com IOException, nunca por corrupcao de verdade). Uma URL e confiada inteiramente ao
+        // proprio LibVLC pra abrir/recusar, exatamente como ele ja faz pra qualquer coisa que esta
+        // checagem rasa nao sabe avaliar.
+        if (!_isCurrentSourceUrl && !TryValidateMediaIsPlayable(filePath, out var invalidReason))
         {
             ErrorOccurred?.Invoke(this, $"Arquivo corrompido ou em formato não reconhecido: \"{Path.GetFileName(filePath)}\" ({invalidReason}). Não foi carregado — nada do que já estava tocando foi afetado.");
             return false;
         }
+
+        // Sprint NDI/URL-Lauda (2026-12-18): FromLocation (nao FromPath) pra uma URL — e o
+        // equivalente, no LibVLCSharp, a abrir um STREAM DE REDE em vez de procurar um arquivo no
+        // disco (FromPath faz libvlc tratar o texto como caminho local, que falharia pra uma URL).
+        var mediaFromType = _isCurrentSourceUrl ? FromType.FromLocation : FromType.FromPath;
 
         // Sprint NDI-audio-NAudio (2026-08-11): a hipotese "player de preview monopolizando o audio
         // real do arquivo" (testada com ":no-audio" temporario aqui) deixou de fazer sentido pra
@@ -796,7 +841,7 @@ public sealed class PlaybackEngine : IDisposable
         // caminhos. ":no-audio" removido: o preview volta a tocar audio local normalmente (mesmo
         // comportamento de antes da Sprint NDI-audio) — o operador ouve o Deck de novo.
         var previousMedia = _currentMedia;
-        _currentMedia = new Media(_libVlc, filePath, FromType.FromPath);
+        _currentMedia = new Media(_libVlc, filePath, mediaFromType);
 
         // Sprint Áudio-Dispositivo-Diagnóstico-5 (2026-09-19): "semeia" o dispositivo de audio
         // configurado (se ja soubermos qual e, de um Play anterior nesta mesma sessao) direto na Media,
@@ -876,7 +921,7 @@ public sealed class PlaybackEngine : IDisposable
         }
 
         var previousFrameMedia = _currentFrameMedia;
-        _currentFrameMedia = new Media(_libVlc, filePath, FromType.FromPath, ":no-audio");
+        _currentFrameMedia = new Media(_libVlc, filePath, mediaFromType, ":no-audio");
         lock (_nativeCallLock)
         {
             _framePlayer.Media = _currentFrameMedia;
@@ -923,7 +968,34 @@ public sealed class PlaybackEngine : IDisposable
         // ja cuida da propria sincronizacao (para a decodificacao anterior antes de trocar de
         // arquivo) — nao ha corrida de use-after-free possivel aqui, unica classe de bug que
         // derrubou o pipeline anterior sete vezes.
-        _audioCapture.Load(filePath);
+        //
+        // Sprint NDI/URL-Lauda (2026-12-18): NdiAudioCapture e construido em cima de
+        // NAudio.Wave.AudioFileReader — pensado e so testado, ate aqui, contra ARQUIVO LOCAL; nunca
+        // confirmado (nem documentado em lugar nenhum) que ele tambem abre uma URL de rede sem
+        // lancar. Em vez de arriscar propagar uma excecao nao tratada pra dentro do pipeline de audio
+        // pro NDI — o mesmo caminho que ja documentou SETE crashes reais de producao nesta classe,
+        // ver comentario de classe de NdiSender — uma Lauda por URL so desliga o audio-pro-NDI deste
+        // Deck se este Load especifico falhar, sem derrubar o Load inteiro: o video (preview na tela
+        // E o frame pro NDI, ambos via LibVLC/_framePlayer, caminho totalmente separado do NAudio)
+        // continua normal nos dois casos — falha honesta, o operador nao perde o Deck inteiro por
+        // causa de um formato que o NAudio nao consiga abrir via rede. Nenhuma mudanca de
+        // comportamento pra arquivo local: continua chamado direto, sem o try/catch (qualquer
+        // excecao real de arquivo local já é um bug a investigar, nao um caso esperado a engolir).
+        if (_isCurrentSourceUrl)
+        {
+            try
+            {
+                _audioCapture.Load(filePath);
+            }
+            catch (Exception ex)
+            {
+                LogAudioDeviceDiagnostic($"URL-AUDIO-NDI-INDISPONIVEL url=\"{filePath}\" ex={ex.Message}");
+            }
+        }
+        else
+        {
+            _audioCapture.Load(filePath);
+        }
 
         StateChanged?.Invoke(this, new EngineStateChangedEventArgs(EnginePlaybackState.Loaded));
         return true;
@@ -1150,7 +1222,15 @@ public sealed class PlaybackEngine : IDisposable
 
         try
         {
-            var status = frameMedia.Parse(MediaParseOptions.ParseLocal, AspectRatioParseTimeoutMs)
+            // Sprint NDI/URL-Lauda (2026-12-18): ParseNetwork (nao ParseLocal) pra uma Lauda por URL
+            // — precisa de uma ida-e-volta de rede real pra ler os cabecalhos do arquivo remoto, ao
+            // contrario do parse local (so le um arquivo ja no disco). Timeout mais folgado nesse
+            // caso (ver UrlAspectRatioParseTimeoutMs) — mesmo contrato de falha honesta de sempre: se
+            // estourar mesmo assim, cai pro canvas inteiro/duracao desconhecida mais abaixo, nunca
+            // trava o Load.
+            var parseOptions = _isCurrentSourceUrl ? MediaParseOptions.ParseNetwork : MediaParseOptions.ParseLocal;
+            var parseTimeoutMs = _isCurrentSourceUrl ? UrlAspectRatioParseTimeoutMs : AspectRatioParseTimeoutMs;
+            var status = frameMedia.Parse(parseOptions, parseTimeoutMs)
                 .GetAwaiter().GetResult();
 
             if (status != MediaParsedStatus.Done)

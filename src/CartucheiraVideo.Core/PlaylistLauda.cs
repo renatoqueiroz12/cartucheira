@@ -69,4 +69,30 @@ public sealed class PlaylistLauda
 
     /// <summary>Observações livres de produção.</summary>
     public string? Notes { get; set; }
+
+    /// <summary>
+    /// Sprint NDI/URL-Lauda (2026-12-18, pedido do usuário: "posso inserir no playlist uma lauda de
+    /// um sinal ndi... alem de ndi ter a opção para colocar um link de um video no youtube"): URL
+    /// direta de um arquivo de vídeo hospedado externamente (ex.: um .mp4 num servidor/CDN, um link
+    /// direto do Google Drive) — alternativa a <see cref="FileName"/> pra uma Lauda SEM upload de VT.
+    /// Carregada num Deck exatamente pelas MESMAS rotas de sempre (NDI de saída do Deck, vMix,
+    /// Resolume, Telas) — decisão explícita do usuário no roteiro desta sprint, ver
+    /// <c>arquitetura/roteiro-ndi-receptor-url-lauda.md</c>.
+    ///
+    /// NÃO é (nem pode ser) um link do youtube.com/youtu.be — decisão explícita do usuário, avisado
+    /// antes de escolher: extração real de stream do YouTube (estilo yt-dlp) viola os Termos de
+    /// Serviço do YouTube e depende de uma ferramenta externa frágil, que quebra a cada mudança do
+    /// YouTube e exigiria manutenção constante. Só aceita um link direto pra um ARQUIVO de vídeo
+    /// (http/https) — o mesmo tipo de link que o LibVLC já sabe abrir como stream de rede, do mesmo
+    /// jeito que abre um arquivo local (ver <c>Engine.PlaybackEngine.Load</c>). A validação de que
+    /// não é um link youtube.com/youtu.be, e de que é uma URL http/https bem formada, acontece na
+    /// escrita (<c>Infrastructure.Playlist.PlaylistFileStore.CreateLauda</c>/<c>UpdateLauda</c>) —
+    /// este Core só guarda o dado, nunca decide regra de negócio (arquitetura-sistema.md).
+    ///
+    /// Mutuamente exclusivo com <see cref="FileName"/> na prática (a dashboard impede preencher os
+    /// dois ao mesmo tempo), mas não reforçado aqui — Core só guarda dado. Nulo/vazio = Lauda sem
+    /// conteúdo de vídeo direto por URL (VT por upload normal, fonte NDI — sprint futura — ou nenhum
+    /// vídeo, ex.: Entrevista ao vivo).
+    /// </summary>
+    public string? VideoUrl { get; set; }
 }

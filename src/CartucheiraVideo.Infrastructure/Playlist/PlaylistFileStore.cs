@@ -42,7 +42,8 @@ public sealed record PlaylistLaudaRecord(
     string? DurationPlanned,
     string? Duration,
     string Status,
-    string? Notes);
+    string? Notes,
+    string? VideoUrl);
 
 /// <summary>Qual dos dois tipos de arquivo que uma Lauda aceita está sendo enviado — Sprint 2 (2026-11-15).</summary>
 public enum PlaylistUploadKind
@@ -327,7 +328,8 @@ public static class PlaylistFileStore
         string? tpText,
         string? offText,
         string? durationPlanned,
-        string? notes)
+        string? notes,
+        string? videoUrl = null)
     {
         // Pedido do usuário (2026-11-15): nenhum campo da Lauda, inclusive o Título, é obrigatório
         // de verdade pra salvar — qualquer campo em branco (Tipo, GC, TP, OFF, Duração, Observações
@@ -336,6 +338,15 @@ public static class PlaylistFileStore
         // nunca grava um valor inventado no lugar do que o produtor realmente digitou (ou não
         // digitou).
         var resolvedTitle = string.IsNullOrWhiteSpace(title) ? "(sem título)" : title.Trim();
+
+        // Sprint NDI/URL-Lauda (2026-12-18): ver comentário completo de Core.PlaylistLauda.VideoUrl.
+        // Validado AQUI (camada que escreve em disco), não no Core (que só guarda dado) — rejeita
+        // qualquer coisa que não seja uma URL http/https bem formada, e especificamente qualquer link
+        // youtube.com/youtu.be (decisão explícita do usuário: sem extração real de YouTube).
+        if (!TryValidateVideoUrl(videoUrl, out var videoUrlError, out var normalizedVideoUrl))
+        {
+            return (false, videoUrlError, null);
+        }
 
         var (resolveOk, resolveError, editionFolder) = ResolveEditionFolder(rootFolder, programId, editionId);
         if (!resolveOk || editionFolder is null)
@@ -365,11 +376,50 @@ public static class PlaylistFileStore
             null,
             null,
             PendingIngestStatus,
-            notes);
+            notes,
+            normalizedVideoUrl);
         manifest.Laudas.Add(entry);
 
         var writeError = WriteManifest(editionFolder, manifest);
         return writeError is not null ? (false, writeError, null) : (true, null, ToRecord(entry));
+    }
+
+    /// <summary>
+    /// Sprint NDI/URL-Lauda (2026-12-18): valida <see cref="Core.PlaylistLauda.VideoUrl"/> antes de
+    /// gravar — vazio/nulo é sempre válido (Lauda sem vídeo por URL). Quando preenchido, precisa ser
+    /// uma URL absoluta http/https (o LibVLC abre isso como stream de rede, ver
+    /// <c>Engine.PlaybackEngine.Load</c>) e, por decisão explícita do usuário neste roteiro, NUNCA um
+    /// link youtube.com/youtu.be — ver comentário completo em <c>Core.PlaylistLauda.VideoUrl</c> pro
+    /// racional completo (ToS do YouTube + fragilidade de manutenção de uma ferramenta de extração).
+    /// </summary>
+    private static bool TryValidateVideoUrl(string? videoUrl, out string? error, out string? normalized)
+    {
+        error = null;
+        normalized = null;
+
+        if (string.IsNullOrWhiteSpace(videoUrl))
+        {
+            return true;
+        }
+
+        var trimmed = videoUrl.Trim();
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            error = "URL de vídeo precisa ser um link http/https completo (ex.: https://meuservidor.com/video.mp4).";
+            return false;
+        }
+
+        var host = uri.Host.ToLowerInvariant();
+        if (host.Contains("youtube.com") || host.Contains("youtu.be"))
+        {
+            error = "Links do YouTube (youtube.com/youtu.be) não são aceitos aqui — a Cartucheira não faz extração de stream do YouTube (violaria os Termos de Serviço do YouTube). Use o link direto de um ARQUIVO de vídeo (ex.: um .mp4 hospedado em outro servidor/CDN ou um link direto do Google Drive).";
+            return false;
+        }
+
+        normalized = trimmed;
+        return true;
     }
 
     /// <summary>
@@ -391,9 +441,17 @@ public static class PlaylistFileStore
         string? tpText,
         string? offText,
         string? durationPlanned,
-        string? notes)
+        string? notes,
+        string? videoUrl = null)
     {
         var resolvedTitle = string.IsNullOrWhiteSpace(title) ? "(sem título)" : title.Trim();
+
+        // Sprint NDI/URL-Lauda (2026-12-18): mesma validação de CreateLauda — ver comentário completo
+        // de TryValidateVideoUrl.
+        if (!TryValidateVideoUrl(videoUrl, out var videoUrlError, out var normalizedVideoUrl))
+        {
+            return (false, videoUrlError, null);
+        }
 
         var (resolveOk, resolveError, editionFolder) = ResolveEditionFolder(rootFolder, programId, editionId);
         if (!resolveOk || editionFolder is null)
@@ -422,7 +480,8 @@ public static class PlaylistFileStore
             TpText = tpText,
             OffText = offText,
             DurationPlanned = durationPlanned,
-            Notes = notes
+            Notes = notes,
+            VideoUrl = normalizedVideoUrl
         };
         manifest.Laudas[index] = updated;
 
@@ -557,7 +616,8 @@ public static class PlaylistFileStore
         dto.DurationPlanned,
         dto.Duration,
         dto.Status,
-        dto.Notes);
+        dto.Notes,
+        dto.VideoUrl);
 
     private static (bool Ok, string? Error, string? EditionFolder) ResolveEditionFolder(string rootFolder, string programId, string editionId)
     {
@@ -742,7 +802,8 @@ public static class PlaylistFileStore
         string? Resolution,
         string? Codec,
         string Status,
-        string? Notes);
+        string? Notes,
+        string? VideoUrl = null);
 
     private sealed record PlaylistManifestDto(List<PlaylistLaudaDto> Laudas);
 }

@@ -847,7 +847,7 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
         }
 
         _loadedFilePath = filePath;
-        LoadedFileName = Path.GetFileName(filePath);
+        LoadedFileName = DescribeLoadedSource(filePath);
 
         // Sprint NDI-Frame-Rate-Real (2026-09-16): repassa o frame rate REAL detectado pelo Engine
         // (ComputeLetterboxSize, mesmo parse ja usado pra resolucao/orientacao) pro NdiSender deste
@@ -876,6 +876,19 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
             UpdatePositionDisplay(TimeSpan.Zero, loadedDuration);
         }
     }
+
+    /// <summary>
+    /// Sprint NDI/URL-Lauda (2026-12-18): nome exibido em <see cref="LoadedFileName"/> — pra uma URL
+    /// de vídeo direta (<c>Core.PlaylistLauda.VideoUrl</c>), <see cref="Path.GetFileName"/> cortaria
+    /// no último "/" e misturaria qualquer query string na exibição (ex.: "video.mp4?token=abc") —
+    /// mostra a URL inteira em vez disso, pra o operador conferir exatamente o que foi carregado.
+    /// Mesmo critério de detecção usado por <see cref="Engine.PlaybackEngine.Load"/> (URI absoluta
+    /// http/https) — qualquer caminho local continua mostrando só o nome do arquivo, sem regressão.
+    /// </summary>
+    private static string DescribeLoadedSource(string source) =>
+        Uri.TryCreate(source, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+            ? source
+            : Path.GetFileName(source);
 
     /// <summary>
     /// Sprint Áudio-Dispositivo-Deck (2026-08-11): direciona o áudio local/preview deste Deck (o

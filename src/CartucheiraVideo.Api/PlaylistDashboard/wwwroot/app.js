@@ -24,9 +24,11 @@ const VIEW_META = {
   "gc-view": { title: "GC", subtitle: "Monitoramento e controle remoto do GC (gerador de caracteres) enviado pro vMix." },
   "vinhetas-view": { title: "Vinhetas", subtitle: "Programas e cartuchos de Vinhetas — upload, posição, nome e cor das teclinhas." },
   "trilhas-view": { title: "Trilhas", subtitle: "Programas e cartuchos de Trilhas — upload, posição, nome e cor das teclinhas." },
-  // Sprint NDI/URL-Lauda, parte 2 (2026-12-18): terceiro banco de cartucheira, ver comentário
-  // completo no nav-item/seção "videos-view" do index.html.
-  "videos-view": { title: "Vídeos", subtitle: "Programas e cartuchos de Vídeos (vídeo/imagem) — cadastro por enquanto; disparo ainda não disponível." },
+  // Sprint Vídeos-Botoneira, revisão "abas dentro de cada card" (2026-12-19): banco único
+  // "videos-view" (Sprint NDI/URL-Lauda parte 2, 2026-12-18) dividido em dois, ver comentário
+  // completo no nav-item/seção equivalente do index.html.
+  "videos-vinhetas-view": { title: "Vídeo (Vinhetas)", subtitle: "Programas e cartuchos de vídeo/imagem ligados à aba \"Vídeo\" do card de Vinhetas, na Botoneira." },
+  "videos-trilhas-view": { title: "Vídeo (Trilhas)", subtitle: "Programas e cartuchos de vídeo/imagem ligados à aba \"Vídeo\" do card de Trilhas, na Botoneira." },
   "users-view": { title: "Usuários", subtitle: "Quem acessa a dashboard e quais Programas cada um vê/edita." },
 };
 
@@ -588,7 +590,7 @@ async function uploadFile(path, file) {
 // HTML5 de renderLaudas/reorderLaudas (ver lá), reaproveitando até as mesmas classes CSS
 // (.laudas-list/.lauda-title/.lauda-body/.drag-handle/.dragging/.drag-over) — a estrutura visual de
 // uma linha é a mesma (alça + título + detalhe), só o conteúdo que muda.
-const CART_DEFAULT_COLOR = { vinhetas: "#2D7DFF", trilhas: "#2DBE60", videos: "#B8392D" };
+const CART_DEFAULT_COLOR = { vinhetas: "#2D7DFF", trilhas: "#2DBE60", "videos-vinhetas": "#8B5CF6", "videos-trilhas": "#8B5CF6" };
 
 /// Cor pode vir nula (nenhuma escolhida ainda) ou em formato ARGB8 ("#FF2D7DFF", como o app desktop
 /// grava via ColorDialog) — <input type="color"> só aceita "#RRGGBB" (6 dígitos), então aqui tira o
@@ -865,9 +867,11 @@ function createCartucheiraModule(bank) {
 
 const vinhetasModule = createCartucheiraModule("vinhetas");
 const trilhasModule = createCartucheiraModule("trilhas");
-// Sprint NDI/URL-Lauda, parte 2 (2026-12-18): terceiro banco, mesma fábrica genérica — ver
-// comentário completo no index.html (nav-item "videos-view").
-const videosModule = createCartucheiraModule("videos");
+// Sprint Vídeos-Botoneira, revisão "abas dentro de cada card" (2026-12-19): banco único "videos"
+// (Sprint NDI/URL-Lauda parte 2, 2026-12-18) dividido em dois, mesma fábrica genérica — ver
+// comentário completo no index.html (nav-items "videos-vinhetas-view"/"videos-trilhas-view").
+const videosVinhetasModule = createCartucheiraModule("videos-vinhetas");
+const videosTrilhasModule = createCartucheiraModule("videos-trilhas");
 
 // Sprint 5 (2026-11-16) — login/sessão. showLoginSection/showAppContent controlam qual tela
 // aparece; checkAuthAndInit roda uma vez ao carregar a página E de novo depois de um login
@@ -914,7 +918,8 @@ function showAppContent() {
   // Coordinator).
   vinhetasModule.setAdminUi(currentUser.isAdmin);
   trilhasModule.setAdminUi(currentUser.isAdmin);
-  videosModule.setAdminUi(currentUser.isAdmin);
+  videosVinhetasModule.setAdminUi(currentUser.isAdmin);
+  videosTrilhasModule.setAdminUi(currentUser.isAdmin);
 
   // Sprint 6 (2026-11-16) — menu "Usuários" só existe pra Admin (decisão confirmada: só Admin
   // gerencia usuários/permissões).
@@ -963,8 +968,10 @@ navItems.forEach((item) => {
       await vinhetasModule.activate();
     } else if (viewId === "trilhas-view") {
       await trilhasModule.activate();
-    } else if (viewId === "videos-view") {
-      await videosModule.activate();
+    } else if (viewId === "videos-vinhetas-view") {
+      await videosVinhetasModule.activate();
+    } else if (viewId === "videos-trilhas-view") {
+      await videosTrilhasModule.activate();
     }
   });
 });

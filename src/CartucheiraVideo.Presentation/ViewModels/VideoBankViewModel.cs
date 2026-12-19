@@ -43,6 +43,15 @@ namespace CartucheiraVideo.Presentation.ViewModels;
 /// e nunca precisou de nenhum dos dois: pasta raiz sem índice da dashboard (<c>programs.json</c>)
 /// fica honestamente sem programa nenhum (<see cref="HasPrograms"/> falso), nunca inventa um
 /// programa de exemplo.
+///
+/// Revisão "abas dentro de cada card" (2026-12-19, pedido do usuário depois de ver a v1.0.122 rodando
+/// com uma faixa própria: "monte um mookup... na aba vinhetas e trilhas coloque no lado de cada um
+/// aba de video"): em vez de UMA instância compartilhada, o <see cref="MainViewModel"/> agora cria
+/// DUAS (<c>VideosBankVinhetas</c>/<c>VideosBankTrilhas</c>, confirmado por AskUserQuestion: "Bancos
+/// independentes por card") — cada uma com sua PRÓPRIA pasta raiz/cadastro (independente, não é o
+/// mesmo banco por duas portas), mas as DUAS recebem o MESMO <see cref="_outputChannel"/> ("um canal
+/// só" não mudou — só o cadastro/conteúdo virou independente por card). Ver <see cref="SiblingBank"/>
+/// pra como as duas instâncias se mantêm sincronizadas ao disputar o mesmo canal.
 /// </summary>
 public sealed class VideoBankViewModel : ViewModelBase
 {
@@ -57,6 +66,19 @@ public sealed class VideoBankViewModel : ViewModelBase
     private bool _isInsideProgram;
     private bool _hasButtons;
     private bool _hasPrograms;
+
+    /// <summary>
+    /// Sprint Vídeos-Botoneira, revisão "abas dentro de cada card" (2026-12-19, confirmado por
+    /// AskUserQuestion: "Bancos independentes por card" — cada card ganha seu PRÓPRIO cadastro de
+    /// Vídeo, mas o canal de SAÍDA continua único, "um canal só" como antes). Como as duas instâncias
+    /// (aba "Vídeo" de Vinhetas e aba "Vídeo" de Trilhas) compartilham o MESMO
+    /// <see cref="_outputChannel"/>, um Play nesta instância rouba o canal de qualquer cartucho que
+    /// estivesse tocando na instância IRMÃ — sem isto, o botão daquele cartucho na outra aba ficaria
+    /// "preso" mostrando tocando (IsPlaying=true) mesmo depois do canal real já ter trocado de
+    /// arquivo. Setado de fora (<see cref="MainViewModel"/>) depois que as duas instâncias já
+    /// existem — não dá pra injetar no construtor porque cada uma precisa da outra já pronta.
+    /// </summary>
+    public VideoBankViewModel? SiblingBank { get; set; }
 
     public VideoBankViewModel(string name, DeckViewModel outputChannel, Action<string> onStatus)
     {
@@ -356,6 +378,13 @@ public sealed class VideoBankViewModel : ViewModelBase
             _onStatus($"\"{pad.Name}\" não tem arquivo associado.");
             return;
         }
+
+        // Sprint Vídeos-Botoneira, revisão "abas dentro de cada card" (2026-12-19): avisa a instância
+        // irmã (outra aba "Vídeo", mesmo _outputChannel) ANTES de tomar o canal — ver comentário
+        // completo em SiblingBank. NotifyChannelStopped já é idempotente (sem efeito se a irmã não
+        // tinha nada tocando), e de propósito não mexe no _outputChannel de novo (só sincroniza a UI
+        // da irmã; o Load/Play abaixo já vai substituir o conteúdo do canal de qualquer forma).
+        SiblingBank?.NotifyChannelStopped();
 
         _outputChannel.Load(pad.FilePath);
 

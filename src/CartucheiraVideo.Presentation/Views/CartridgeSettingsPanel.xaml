@@ -92,14 +92,15 @@
             </StackPanel>
 
             <!--
-                Vídeos — Sprint Vídeos-Painel (2026-12-18, pedido do usuário: "janela videos... mesmo
-                conceito de vinehtas para fazer os cadastros no dashboard"). Terceiro banco de
-                cartuchos (vídeo/imagem/fonte NDI/URL de vídeo) — só a pasta raiz (cadastro via
-                dashboard), de propósito SEM dispositivo de áudio/crossfade/comando externo: nenhum
-                cartucho de Vídeo tem disparo/saída implementada ainda (depende da engine dedicada,
-                ver roteiro no projeto).
+                Vídeo (Vinhetas) / Vídeo (Trilhas) — Sprint Vídeos-Botoneira, revisão "abas dentro de
+                cada card" (2026-12-19, pedido do usuário: "monte um mookup... na aba vinhetas e
+                trilhas coloque no lado de cada um aba de video", confirmado por AskUserQuestion:
+                "Bancos independentes por card"). Era uma pasta só ("Vídeos", Sprint Vídeos-Painel
+                2026-12-18) — dividida em duas porque cada card (Vinhetas/Trilhas) ganhou sua própria
+                aba "Vídeo" com conteúdo independente. O canal de SAÍDA continua único (um Deck só
+                tocando por vez, "um canal só" não mudou) — só o cadastro virou dois.
             -->
-            <TextBlock Text="Vídeos" Style="{StaticResource Theme.SectionTitle}" />
+            <TextBlock Text="Vídeo (Vinhetas)" Style="{StaticResource Theme.SectionTitle}" />
             <StackPanel Style="{StaticResource Theme.FieldGroup}">
                 <TextBlock Text="Pasta raiz dos programas" Style="{StaticResource Theme.FieldLabel}" />
                 <Grid>
@@ -108,10 +109,26 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBox Grid.Column="0" Margin="0,0,8,0" Tag="nenhuma pasta escolhida"
-                              Text="{Binding VideosFolderPath, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="True" />
-                    <Button Grid.Column="1" Content="Escolher..." Padding="10,6" Command="{Binding BrowseVideosFolderCommand}" />
+                              Text="{Binding VideosVinhetasFolderPath, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="True" />
+                    <Button Grid.Column="1" Content="Escolher..." Padding="10,6" Command="{Binding BrowseVideosVinhetasFolderCommand}" />
                 </Grid>
-                <TextBlock Text="Mesma regra da pasta raiz de Vinhetas: subpastas viram programas, arquivos de vídeo/imagem dentro delas viram cartuchos. Disparo (tocar o cartucho) ainda não está disponível — por enquanto esta pasta só serve pra cadastro/organização pelo dashboard."
+                <TextBlock Text="Mesma regra da pasta raiz de Vinhetas: subpastas viram programas, arquivos de vídeo/imagem dentro delas viram cartuchos. Aparece na aba &quot;Vídeo&quot; dentro do card de Vinhetas, na Botoneira."
+                           Foreground="{DynamicResource Brush.TextFaint}" FontSize="{StaticResource FontSize.Micro}" Margin="0,6,0,0" TextWrapping="Wrap" />
+            </StackPanel>
+
+            <TextBlock Text="Vídeo (Trilhas)" Style="{StaticResource Theme.SectionTitle}" />
+            <StackPanel Style="{StaticResource Theme.FieldGroup}">
+                <TextBlock Text="Pasta raiz dos programas" Style="{StaticResource Theme.FieldLabel}" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox Grid.Column="0" Margin="0,0,8,0" Tag="nenhuma pasta escolhida"
+                              Text="{Binding VideosTrilhasFolderPath, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="True" />
+                    <Button Grid.Column="1" Content="Escolher..." Padding="10,6" Command="{Binding BrowseVideosTrilhasFolderCommand}" />
+                </Grid>
+                <TextBlock Text="Mesma regra acima, independente da de Vinhetas. Aparece na aba &quot;Vídeo&quot; dentro do card de Trilhas, na Botoneira."
                            Foreground="{DynamicResource Brush.TextFaint}" FontSize="{StaticResource FontSize.Micro}" Margin="0,6,0,0" TextWrapping="Wrap" />
             </StackPanel>
 

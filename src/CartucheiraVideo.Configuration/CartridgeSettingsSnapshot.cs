@@ -89,18 +89,23 @@ public sealed class CartridgeSettingsSnapshot
     public int TrilhasCrossfadeMs { get; set; }
 
     /// <summary>
-    /// Pasta de onde os cartuchos do banco "Vídeos" são lidos/cadastrados — Sprint Vídeos-Painel
-    /// (2026-12-18, pedido do usuário: "janela videos... mesmo conceito de vinehtas para fazer os
-    /// cadastros no dashboard"). Terceiro banco (vídeo/imagem/fonte NDI/URL de vídeo), mesmo conceito
-    /// de <see cref="VinhetasFolderPath"/>/<see cref="TrilhasFolderPath"/>. Nulo/vazio = banco fica
-    /// vazio, sem inventar cartucho nenhum — mesma regra.
+    /// Pasta de onde os cartuchos de VÍDEO ligados à aba "Vídeo" dentro do card de Vinhetas são
+    /// lidos/cadastrados — Sprint Vídeos-Botoneira, revisão "abas dentro de cada card" (2026-12-19,
+    /// pedido do usuário: "monte um mockup... na aba vinhetas e trilhas coloque no lado de cada um
+    /// aba de video", e confirmado por AskUserQuestion: "Bancos independentes por card"). Era um
+    /// banco único (<c>VideosFolderPath</c>, Sprint Vídeos-Painel 2026-12-18) — dividido em dois
+    /// (este e <see cref="VideosTrilhasFolderPath"/>) porque o usuário pediu conteúdo PRÓPRIO por
+    /// card, não o mesmo banco acessível por duas portas. O canal de SAÍDA continua único (ver
+    /// <see cref="MainViewModel.VideosChannel"/> — "um canal só" não mudou, só o cadastro/conteúdo
+    /// virou independente por card). Mesmo conceito de <see cref="VinhetasFolderPath"/>: nulo/vazio =
+    /// banco fica vazio, sem inventar cartucho nenhum.
     ///
     /// Deliberadamente SEM os campos equivalentes a dispositivo de áudio/comando externo/crossfade
-    /// das Cartucheiras de áudio acima: nenhum cartucho de Vídeo tem disparo/saída implementada ainda
-    /// (depende da engine dedicada — própria saída NDI/Tela/vMix, "Deck 3" conceitual, confirmado via
-    /// AskUserQuestion: "Sim, saída própria e independente" — e, pros cartuchos de fonte NDI, do
-    /// receptor NDI, nenhum dos dois construído ainda). Adicionar canais de disparo antes de existir
-    /// o que disparar seria prematuro — ver roteiro no projeto.
+    /// das Cartucheiras de áudio acima: nenhum cartucho de Vídeo tem disparo/saída PRÓPRIA (o disparo
+    /// passa pelo canal único de saída, <see cref="MainViewModel.VideosChannel"/>).
     /// </summary>
-    public string? VideosFolderPath { get; set; }
+    public string? VideosVinhetasFolderPath { get; set; }
+
+    /// <summary>Mesma ideia de <see cref="VideosVinhetasFolderPath"/>, pra aba "Vídeo" dentro do card de Trilhas — banco de cadastro independente, mesmo canal único de saída.</summary>
+    public string? VideosTrilhasFolderPath { get; set; }
 }

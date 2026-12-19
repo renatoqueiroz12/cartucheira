@@ -263,11 +263,19 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 ResolveLivewireOutput, GetLivewireNetworkInterfaceIp)
         };
 
-        // Sprint Vídeos-Botoneira (2026-12-19): terceiro banco, motor próprio (VideosChannel, acima)
-        // em vez de um Engine.AudioEngine — ver comentário de classe em VideoBankViewModel pro
-        // porquê de não reaproveitar AudioBankViewModel por inteiro (muita coisa específica de
-        // áudio/Livewire/crossfade que não foi pedida pro Vídeos).
-        VideosBank = new VideoBankViewModel("Vídeos", VideosChannel, SetStatus);
+        // Sprint Vídeos-Botoneira (2026-12-19): motor próprio (VideosChannel, acima) em vez de um
+        // Engine.AudioEngine — ver comentário de classe em VideoBankViewModel pro porquê de não
+        // reaproveitar AudioBankViewModel por inteiro (muita coisa específica de áudio/Livewire/
+        // crossfade que não foi pedida pro Vídeos). Revisão "abas dentro de cada card" (2026-12-19,
+        // pedido do usuário depois de ver a v1.0.122 rodando como faixa própria): DUAS instâncias em
+        // vez de uma só — cada card (Vinhetas/Trilhas) ganha sua PRÓPRIA aba "Vídeo" com cadastro
+        // independente (confirmado por AskUserQuestion: "Bancos independentes por card"), mas as
+        // duas compartilham o MESMO VideosChannel ("um canal só" não mudou). SiblingBank liga as
+        // duas depois de ambas existirem (ver comentário completo em VideoBankViewModel.SiblingBank).
+        VideosBankVinhetas = new VideoBankViewModel("Vídeo", VideosChannel, SetStatus);
+        VideosBankTrilhas = new VideoBankViewModel("Vídeo", VideosChannel, SetStatus);
+        VideosBankVinhetas.SiblingBank = VideosBankTrilhas;
+        VideosBankTrilhas.SiblingBank = VideosBankVinhetas;
 
         ReloadCartridgeBanksFromSettings();
 
@@ -349,6 +357,14 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         OpenAboutCommand = new RelayCommand(_ => StatusMessage = "Cartucheira Vídeo — protótipo de interface.");
         OpenBanksManagerCommand = new RelayCommand(_ => StatusMessage = "Gerenciador de bancos ainda não implementado — use Renomear/Recarregar em cada metade da Botoneira, ou a pasta configurada em Configurações → Cartucheira, por enquanto.");
         OpenLogsCommand = new RelayCommand(_ => OpenLogs());
+
+        // Sprint Vídeos-Botoneira, revisão "abas dentro de cada card" (2026-12-19): comandos do
+        // seletor de abas de cada card — só trocam um bool, nunca desabilitados (CanExecute sempre
+        // verdadeiro, mesmo já tocando algo). Ver MainWindow.xaml pro seletor em si.
+        SelectVinhetasAudioTabCommand = new RelayCommand(_ => IsVinhetasCardOnVideoTab = false);
+        SelectVinhetasVideoTabCommand = new RelayCommand(_ => IsVinhetasCardOnVideoTab = true);
+        SelectTrilhasAudioTabCommand = new RelayCommand(_ => IsTrilhasCardOnVideoTab = false);
+        SelectTrilhasVideoTabCommand = new RelayCommand(_ => IsTrilhasCardOnVideoTab = true);
 
         _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _clockTimer.Tick += (_, _) => Clock = DateTime.Now.ToString("HH:mm:ss");
@@ -471,7 +487,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// arquitetura/versao-atual.md (doc do projeto) pro numero mais recente entregue, fonte de
     /// verdade entre sessoes.
     /// </summary>
-    public string VersionLabel => "v1.0.122";
+    public string VersionLabel => "v1.0.123";
 
     public DeckViewModel DeckA { get; }
 
@@ -483,7 +499,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// Sprint Vídeos-Botoneira (2026-12-19): "Deck 3" conceitual — motor de saída próprio e
     /// independente do painel "Vídeos" (ver comentário completo no construtor, logo depois de
     /// DeckB). Nunca exposto na UI de Decks (Deck 1/Deck 2) — só usado internamente por
-    /// <see cref="VideosBank"/>.
+    /// <see cref="VideosBankVinhetas"/>/<see cref="VideosBankTrilhas"/> (revisão "abas dentro de
+    /// cada card", 2026-12-19 — compartilhado pelas duas, "um canal só" não mudou).
     /// </summary>
     public DeckViewModel VideosChannel { get; }
 
@@ -502,8 +519,46 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// <summary>Metade direita da Botoneira — sempre <c>Banks[1]</c>.</summary>
     public AudioBankViewModel TrilhasBank => Banks[1];
 
-    /// <summary>Sprint Vídeos-Botoneira (2026-12-19): terceira botoneira, faixa própria abaixo de Vinhetas/Trilhas (ver MainWindow.xaml) — motor em <see cref="VideosChannel"/>.</summary>
-    public VideoBankViewModel VideosBank { get; }
+    /// <summary>
+    /// Sprint Vídeos-Botoneira, revisão "abas dentro de cada card" (2026-12-19): aba "Vídeo" dentro
+    /// do card de Vinhetas (ver MainWindow.xaml, <see cref="IsVinhetasCardOnVideoTab"/>) — cadastro
+    /// independente de <see cref="VideosBankTrilhas"/>, mas motor de saída compartilhado em
+    /// <see cref="VideosChannel"/>.
+    /// </summary>
+    public VideoBankViewModel VideosBankVinhetas { get; }
+
+    /// <summary>Mesma ideia de <see cref="VideosBankVinhetas"/>, pra aba "Vídeo" dentro do card de Trilhas.</summary>
+    public VideoBankViewModel VideosBankTrilhas { get; }
+
+    private bool _isVinhetasCardOnVideoTab;
+
+    /// <summary>Falso = card de Vinhetas mostra a aba "Vinhetas" (áudio, <see cref="VinhetasBank"/>); verdadeiro = mostra a aba "Vídeo" (<see cref="VideosBankVinhetas"/>). Sprint Vídeos-Botoneira, revisão "abas dentro de cada card" (2026-12-19).</summary>
+    public bool IsVinhetasCardOnVideoTab
+    {
+        get => _isVinhetasCardOnVideoTab;
+        set => SetProperty(ref _isVinhetasCardOnVideoTab, value);
+    }
+
+    private bool _isTrilhasCardOnVideoTab;
+
+    /// <summary>Mesma ideia de <see cref="IsVinhetasCardOnVideoTab"/>, pro card de Trilhas (<see cref="TrilhasBank"/>/<see cref="VideosBankTrilhas"/>).</summary>
+    public bool IsTrilhasCardOnVideoTab
+    {
+        get => _isTrilhasCardOnVideoTab;
+        set => SetProperty(ref _isTrilhasCardOnVideoTab, value);
+    }
+
+    /// <summary>Comando do botão "Vinhetas" do seletor de abas do card esquerdo — sempre possível, só define <see cref="IsVinhetasCardOnVideoTab"/> como falso.</summary>
+    public RelayCommand SelectVinhetasAudioTabCommand { get; }
+
+    /// <summary>Comando do botão "Vídeo" do seletor de abas do card esquerdo.</summary>
+    public RelayCommand SelectVinhetasVideoTabCommand { get; }
+
+    /// <summary>Comando do botão "Trilhas" do seletor de abas do card direito.</summary>
+    public RelayCommand SelectTrilhasAudioTabCommand { get; }
+
+    /// <summary>Comando do botão "Vídeo" do seletor de abas do card direito.</summary>
+    public RelayCommand SelectTrilhasVideoTabCommand { get; }
 
     /// <summary>Status (visual) das integrações vMix/Resolume exibido na barra superior.</summary>
     public ObservableCollection<NdiOutputStatusViewModel> NdiOutputs { get; }
@@ -944,10 +999,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
         // Sprint Vídeos-Botoneira (2026-12-19): sem SetOutputDevice/SetCrossfadeDuration/LoadOverrides
         // — o Vídeos não tem dispositivo de áudio próprio nem crossfade nem override de cor/loop
-        // nesta sprint (ver comentário de classe em VideoBankViewModel). Reaproveita o mesmo campo
-        // persistido da dashboard (VideosFolderPath, cadastrado na v1.0.121) que já existia antes
-        // desta sprint, só sem leitor nenhum até agora.
-        VideosBank.SetRootFolder(cartridges.VideosFolderPath);
+        // nesta sprint (ver comentário de classe em VideoBankViewModel). Revisão "abas dentro de
+        // cada card" (2026-12-19): dois campos persistidos independentes agora (eram um só,
+        // VideosFolderPath) — cada instância carrega sua própria pasta.
+        VideosBankVinhetas.SetRootFolder(cartridges.VideosVinhetasFolderPath);
+        VideosBankTrilhas.SetRootFolder(cartridges.VideosTrilhasFolderPath);
     }
 
     /// <summary>
@@ -1294,7 +1350,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             DashboardPort = _persistedSettings.Playlist.DashboardPort,
             VinhetasRootFolder = _persistedSettings.Cartridges.VinhetasFolderPath,
             TrilhasRootFolder = _persistedSettings.Cartridges.TrilhasFolderPath,
-            VideosRootFolder = _persistedSettings.Cartridges.VideosFolderPath,
+            VideosVinhetasRootFolder = _persistedSettings.Cartridges.VideosVinhetasFolderPath,
+            VideosTrilhasRootFolder = _persistedSettings.Cartridges.VideosTrilhasFolderPath,
             GcFieldLayout = _persistedSettings.Gc.FieldLayout,
             BackgroundArtPresets = _persistedSettings.BackgroundArtPresets,
         };
@@ -1480,13 +1537,15 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// DELIBERADAMENTE mais enxutos que os equivalentes <c>OnDeck*</c> acima. Reaproveitam só
     /// <see cref="DeckViewModel.BringScreenOutputsToFront"/>/<see cref="DeckViewModel.TriggerVMixOnPlay"/>/
     /// <see cref="DeckViewModel.TriggerVMixOnEnd"/> (as mesmas rotinas de saída de Deck 1/Deck 2, sem
-    /// reescrever nada de NDI/vMix/Tela) e sincronizam a UI de <see cref="VideosBank"/>
-    /// (<see cref="VideoBankViewModel.NotifyChannelStopped"/>) quando o canal termina/erra sozinho,
-    /// sem nenhum clique no cartucho. Nenhum dos acoplamentos de Deck 1/Deck 2 é reaproveitado de
-    /// propósito — GC, UDP de saída, pausa automática da Cartucheira e avanço automático da Playlist
-    /// não foram pedidos pro Vídeos nesta sprint, e trazê-los de brinde arriscaria um acoplamento
-    /// confuso sem necessidade real (ex.: o painel de Vídeos pausando a Cartucheira de Vinhetas
-    /// ninguém pediu).
+    /// reescrever nada de NDI/vMix/Tela) e sincronizam a UI de <see cref="VideosBankVinhetas"/>/
+    /// <see cref="VideosBankTrilhas"/> (<see cref="VideoBankViewModel.NotifyChannelStopped"/>) quando
+    /// o canal termina/erra sozinho, sem nenhum clique no cartucho. Chama nas DUAS instâncias
+    /// (revisão "abas dentro de cada card", 2026-12-19) porque este callback não sabe qual delas
+    /// estava tocando — método idempotente, sem efeito na que não tinha nada tocando. Nenhum dos
+    /// acoplamentos de Deck 1/Deck 2 é reaproveitado de propósito — GC, UDP de saída, pausa
+    /// automática da Cartucheira e avanço automático da Playlist não foram pedidos pro Vídeos nesta
+    /// sprint, e trazê-los de brinde arriscaria um acoplamento confuso sem necessidade real (ex.: o
+    /// painel de Vídeos pausando a Cartucheira de Vinhetas ninguém pediu).
     /// </summary>
     private void OnVideosPlay(DeckViewModel deck)
     {
@@ -1502,21 +1561,24 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     {
         StatusMessage = $"{deck.Name} parado.";
         deck.TriggerVMixOnEnd();
-        VideosBank.NotifyChannelStopped();
+        VideosBankVinhetas.NotifyChannelStopped();
+        VideosBankTrilhas.NotifyChannelStopped();
     }
 
     private void OnVideosMediaEnded(DeckViewModel deck)
     {
         StatusMessage = $"{deck.Name} terminou \"{deck.LoadedFileName}\".";
         deck.TriggerVMixOnEnd();
-        VideosBank.NotifyChannelStopped();
+        VideosBankVinhetas.NotifyChannelStopped();
+        VideosBankTrilhas.NotifyChannelStopped();
     }
 
     private void OnVideosError(DeckViewModel deck, string message)
     {
         StatusMessage = $"Erro no {deck.Name}: {message}";
         deck.TriggerVMixOnEnd();
-        VideosBank.NotifyChannelStopped();
+        VideosBankVinhetas.NotifyChannelStopped();
+        VideosBankTrilhas.NotifyChannelStopped();
     }
 
     private void OnPlaylistItemActivated(PlaylistItemViewModel item)

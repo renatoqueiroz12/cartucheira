@@ -65,18 +65,20 @@
       <button type="button" class="nav-item" data-view="trilhas-view">
         <span class="nav-item-icon">♫</span> Trilhas
       </button>
-      <!-- Sprint NDI/URL-Lauda, parte 2 (2026-12-18, pedido do usuário "criar uma nova função, que é
-           a janela vídeos... mesmo conceito de vinhetas para fazer os cadastros no dashboard"):
-           terceiro módulo de cartucheira, mesma estrutura exata de Vinhetas/Trilhas acima (mesma
-           função createCartucheiraModule, só com bank="videos") — a diferença fica nos tipos de
-           arquivo aceitos (vídeo/imagem, não áudio) e, numa sprint futura, em cartuchos SEM arquivo
-           (fonte NDI/URL direta, ver roteiro-ndi-receptor-url-lauda.md) quando o motor de saída
-           próprio deste banco existir. Por enquanto, SÓ o cadastro (upload/organizar/renomear/cor)
-           funciona — ainda não há como DISPARAR um cartucho de Vídeos (isso depende do motor de
-           saída — Deck 3 dedicado — e, pro cartucho de fonte NDI, do receptor de NDI, nenhum dos
-           dois construído ainda). -->
-      <button type="button" class="nav-item" data-view="videos-view">
-        <span class="nav-item-icon">▶</span> Vídeos
+      <!-- Sprint Vídeos-Botoneira, revisão "abas dentro de cada card" (2026-12-19, pedido do usuário
+           "monte um mookup... na aba vinhetas e trilhas coloque no lado de cada um aba de video"):
+           o banco único "Vídeos" (Sprint NDI/URL-Lauda parte 2, 2026-12-18) virou DOIS módulos de
+           cartucheira independentes, mesma estrutura exata de Vinhetas/Trilhas (mesma função
+           createCartucheiraModule, só com bank="videos-vinhetas"/"videos-trilhas") — um ligado à aba
+           "Vídeo" dentro do card de Vinhetas na Botoneira (desktop), outro à aba "Vídeo" do card de
+           Trilhas. Disparo já funciona pelos dois (canal único de saída, "um canal só" como antes —
+           só o cadastro/conteúdo que é independente por card). Diferença de Vinhetas/Trilhas
+           continua nos tipos de arquivo aceitos (vídeo/imagem, não áudio). -->
+      <button type="button" class="nav-item" data-view="videos-vinhetas-view">
+        <span class="nav-item-icon">▶</span> Vídeo (Vinhetas)
+      </button>
+      <button type="button" class="nav-item" data-view="videos-trilhas-view">
+        <span class="nav-item-icon">▶</span> Vídeo (Trilhas)
       </button>
       <button type="button" class="nav-item admin-only hidden" data-view="users-view">
         <span class="nav-item-icon">◉</span> Usuários
@@ -457,37 +459,60 @@
         <p id="trilhas-cartridges-error" class="error hidden"></p>
       </section>
 
-      <!-- Sprint NDI/URL-Lauda, parte 2 (2026-12-18): terceiro banco de cartucheira, mesma estrutura
+      <!-- Sprint Vídeos-Botoneira, revisão "abas dentro de cada card" (2026-12-19): banco único
+           "videos-view" (Sprint NDI/URL-Lauda parte 2, 2026-12-18) dividido em DOIS, mesma estrutura
            exata de vinhetas-view/trilhas-view acima (ver comentário no nav-item). accept="video/*,
-           image/*" (não audio/*) — um cartucho de Vídeos pode ser um arquivo de vídeo OU de imagem.
-           Ainda sem campo de URL direta/fonte NDI aqui (ver comentário do nav-item pro motivo) —
-           fica pra quando o motor de saída deste banco existir. -->
-      <section id="videos-view" class="view hidden">
-        <section id="videos-programs-section">
-          <form id="videos-new-program-form" class="admin-only hidden">
-            <input type="text" id="videos-new-program-name" placeholder="Nome do Programa (ex.: Metro News)" required />
+           image/*" (não audio/*) — um cartucho de Vídeo pode ser um arquivo de vídeo OU de imagem.
+           Disparo já funciona pelos dois (canal único de saída na Botoneira desktop) — aqui na
+           dashboard continua só cadastro/organização, igual Vinhetas/Trilhas. -->
+      <section id="videos-vinhetas-view" class="view hidden">
+        <section id="videos-vinhetas-programs-section">
+          <form id="videos-vinhetas-new-program-form" class="admin-only hidden">
+            <input type="text" id="videos-vinhetas-new-program-name" placeholder="Nome do Programa (ex.: Metro News)" required />
             <button type="submit">Criar Programa</button>
           </form>
-          <p id="videos-not-admin-hint" class="hint hidden">Só Administradores criam Programas novos — peça pra um Admin criar e liberar o acesso pra você.</p>
-          <p id="videos-no-root-hint" class="hint hidden">Nenhuma pasta raiz configurada pra Vídeos ainda — configure em Configurações → Cartucheira, no app da Cartucheira (desktop).</p>
-          <ul id="videos-programs-list" class="list"></ul>
+          <p id="videos-vinhetas-not-admin-hint" class="hint hidden">Só Administradores criam Programas novos — peça pra um Admin criar e liberar o acesso pra você.</p>
+          <p id="videos-vinhetas-no-root-hint" class="hint hidden">Nenhuma pasta raiz configurada pra Vídeo (Vinhetas) ainda — configure em Configurações → Cartucheira, no app da Cartucheira (desktop).</p>
+          <ul id="videos-vinhetas-programs-list" class="list"></ul>
         </section>
 
-        <section id="videos-cartridges-section" class="hidden">
-          <button type="button" class="link-button" id="videos-back-button">&larr; Voltar pros Programas</button>
-          <h2>Cartuchos de <span id="videos-selected-program-name"></span></h2>
+        <section id="videos-vinhetas-cartridges-section" class="hidden">
+          <button type="button" class="link-button" id="videos-vinhetas-back-button">&larr; Voltar pros Programas</button>
+          <h2>Cartuchos de <span id="videos-vinhetas-selected-program-name"></span></h2>
           <div class="field-row">
-            <label for="videos-upload-input">Enviar vídeo(s)/imagem(ns)</label>
-            <input type="file" id="videos-upload-input" accept="video/*,image/*" multiple />
+            <label for="videos-vinhetas-upload-input">Enviar vídeo(s)/imagem(ns)</label>
+            <input type="file" id="videos-vinhetas-upload-input" accept="video/*,image/*" multiple />
           </div>
-          <p id="videos-upload-status" class="hint hidden"></p>
-          <p class="hint">Disparo (clicar no cartucho pra tocar) ainda não está disponível — este
-             banco, por enquanto, só serve pra organizar/cadastrar os arquivos. Ver roteiro no
-             projeto pro andamento da função de disparo.</p>
-          <ul id="videos-cartridges-list" class="list laudas-list"></ul>
+          <p id="videos-vinhetas-upload-status" class="hint hidden"></p>
+          <ul id="videos-vinhetas-cartridges-list" class="list laudas-list"></ul>
           <p class="hint">Arraste pelas setas (⠿) pra reordenar. Clique no nome pra renomear. A cor escolhida aqui é a mesma que aparece no app desktop (e vice-versa, se alguém mudar a cor por lá).</p>
         </section>
-        <p id="videos-cartridges-error" class="error hidden"></p>
+        <p id="videos-vinhetas-cartridges-error" class="error hidden"></p>
+      </section>
+
+      <section id="videos-trilhas-view" class="view hidden">
+        <section id="videos-trilhas-programs-section">
+          <form id="videos-trilhas-new-program-form" class="admin-only hidden">
+            <input type="text" id="videos-trilhas-new-program-name" placeholder="Nome do Programa (ex.: Metro News)" required />
+            <button type="submit">Criar Programa</button>
+          </form>
+          <p id="videos-trilhas-not-admin-hint" class="hint hidden">Só Administradores criam Programas novos — peça pra um Admin criar e liberar o acesso pra você.</p>
+          <p id="videos-trilhas-no-root-hint" class="hint hidden">Nenhuma pasta raiz configurada pra Vídeo (Trilhas) ainda — configure em Configurações → Cartucheira, no app da Cartucheira (desktop).</p>
+          <ul id="videos-trilhas-programs-list" class="list"></ul>
+        </section>
+
+        <section id="videos-trilhas-cartridges-section" class="hidden">
+          <button type="button" class="link-button" id="videos-trilhas-back-button">&larr; Voltar pros Programas</button>
+          <h2>Cartuchos de <span id="videos-trilhas-selected-program-name"></span></h2>
+          <div class="field-row">
+            <label for="videos-trilhas-upload-input">Enviar vídeo(s)/imagem(ns)</label>
+            <input type="file" id="videos-trilhas-upload-input" accept="video/*,image/*" multiple />
+          </div>
+          <p id="videos-trilhas-upload-status" class="hint hidden"></p>
+          <ul id="videos-trilhas-cartridges-list" class="list laudas-list"></ul>
+          <p class="hint">Arraste pelas setas (⠿) pra reordenar. Clique no nome pra renomear. A cor escolhida aqui é a mesma que aparece no app desktop (e vice-versa, se alguém mudar a cor por lá).</p>
+        </section>
+        <p id="videos-trilhas-cartridges-error" class="error hidden"></p>
       </section>
 
       <section id="users-view" class="view hidden">

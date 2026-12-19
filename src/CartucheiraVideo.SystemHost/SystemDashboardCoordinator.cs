@@ -118,10 +118,13 @@ public sealed class SystemDashboardCoordinator : IDisposable
                  {
                      ("vinhetas", () => _getSettings().VinhetasRootFolder),
                      ("trilhas", () => _getSettings().TrilhasRootFolder),
-                     // Sprint Vídeos-Painel (2026-12-18): terceiro banco, mesma lógica genérica —
-                     // cadastro (upload/organização) já funciona; disparo/saída ainda não (sem
-                     // engine dedicada ainda, ver roteiro no projeto).
-                     ("videos", () => _getSettings().VideosRootFolder),
+                     // Sprint Vídeos-Botoneira, revisão "abas dentro de cada card" (2026-12-19):
+                     // banco único "videos" (Sprint Vídeos-Painel, 2026-12-18) dividido em dois,
+                     // mesma lógica genérica — cadastro E disparo já funcionam (canal único de
+                     // saída, ver MainViewModel.VideosChannel), só o conteúdo/cadastro ficou
+                     // independente por card (Vinhetas/Trilhas), a pedido do usuário.
+                     ("videos-vinhetas", () => _getSettings().VideosVinhetasRootFolder),
+                     ("videos-trilhas", () => _getSettings().VideosTrilhasRootFolder),
                  })
         {
             host.RegisterApiRoute("GET", $"/api/cartucheira/{bankKey}/programs", (_, _, user) => HandleListCartucheiraPrograms(getRootFolder(), user));

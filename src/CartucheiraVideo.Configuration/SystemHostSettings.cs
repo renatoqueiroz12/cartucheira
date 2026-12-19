@@ -34,14 +34,17 @@ public sealed class SystemHostSettings
     public string? TrilhasRootFolder { get; set; }
 
     /// <summary>
-    /// Espelho de <see cref="CartridgeSettingsSnapshot.VideosFolderPath"/>. Sprint Vídeos-Painel
-    /// (2026-12-18, pedido do usuário: "janela videos... mesmo conceito de vinehtas para fazer os
-    /// cadastros no dashboard") — terceiro banco de cartuchos (vídeo/imagem/NDI/URL), registrado na
-    /// dashboard com <c>bankKey="videos"</c> igual Vinhetas/Trilhas (ver
-    /// SystemDashboardCoordinator). Por enquanto só cadastro (upload/organização) — disparo/saída
-    /// ainda não tem engine dedicada, ver roteiro no projeto.
+    /// Espelho de <see cref="CartridgeSettingsSnapshot.VideosVinhetasFolderPath"/>. Sprint
+    /// Vídeos-Botoneira, revisão "abas dentro de cada card" (2026-12-19) — banco de cartuchos de
+    /// vídeo/imagem ligado à aba "Vídeo" do card de Vinhetas, registrado na dashboard com
+    /// <c>bankKey="videos-vinhetas"</c> (ver SystemDashboardCoordinator). Era um banco único
+    /// (<c>VideosRootFolder</c>, <c>bankKey="videos"</c>, Sprint Vídeos-Painel 2026-12-18) — dividido
+    /// em dois a pedido do usuário (conteúdo independente por card; o canal de saída continua único).
     /// </summary>
-    public string? VideosRootFolder { get; set; }
+    public string? VideosVinhetasRootFolder { get; set; }
+
+    /// <summary>Mesma ideia de <see cref="VideosVinhetasRootFolder"/>, pra aba "Vídeo" do card de Trilhas (<c>bankKey="videos-trilhas"</c>).</summary>
+    public string? VideosTrilhasRootFolder { get; set; }
 
     /// <summary>
     /// Espelho de <see cref="GcSettingsSnapshot.FieldLayout"/> — só os NOMES importam pro SystemHost

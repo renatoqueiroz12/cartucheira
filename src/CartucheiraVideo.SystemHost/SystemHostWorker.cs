@@ -50,6 +50,15 @@ public sealed class SystemHostWorker : BackgroundService
     {
         _logger.LogInformation("CartucheiraVideo.SystemHost iniciando — config compartilhada em {Path}.", SystemHostSettingsStore.DefaultFilePath);
 
+        // Sprint NDI-Receptor (2026-12-20): precisa ser chamado uma vez por PROCESSO antes de
+        // qualquer NDIlib_find_*/NDIlib_recv_* — este é um processo separado da Cartucheira desktop
+        // (que já chama o equivalente no próprio OnStartup), então o estado de
+        // CartucheiraVideo.Ndi.NdiRuntime não é compartilhado entre os dois. Nunca lança (mesma
+        // filosofia de "funcionalidade opcional nunca derruba o programa" documentada na própria
+        // classe) — sem NDI Runtime instalado nesta máquina, o botão "Buscar fontes NDI" da
+        // dashboard simplesmente devolve uma lista vazia, sem erro nenhum pro operador.
+        CartucheiraVideo.Ndi.NdiRuntime.Initialize();
+
         ReloadSettingsFromDisk();
 
         _coordinator = new SystemDashboardCoordinator(
@@ -194,6 +203,7 @@ public sealed class SystemHostWorker : BackgroundService
         _watcher?.Dispose();
         _debounceTimer?.Dispose();
         _coordinator?.Dispose();
+        CartucheiraVideo.Ndi.NdiRuntime.Shutdown();
         base.Dispose();
     }
 }

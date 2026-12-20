@@ -16,7 +16,7 @@ public sealed class MediaItem
 
     public required string Name { get; set; }
 
-    /// <summary>Caminho completo do arquivo (ou URL, para MediaType.Url).</summary>
+    /// <summary>Caminho completo do arquivo (ou URL, para MediaType.Url; ou o NOME da fonte NDI, para MediaType.Ndi — Sprint NDI-Receptor, 2026-12-20, ver VideoBankViewModel.LoadCartridgesFromDashboard).</summary>
     public required string Path { get; set; }
 
     public MediaType MediaType { get; set; } = MediaType.Unknown;

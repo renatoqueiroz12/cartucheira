@@ -201,6 +201,77 @@ internal struct NDIlib_source_t
     public IntPtr p_url_address;
 }
 
+/// <summary>
+/// Sprint NDI-Receptor (2026-12-20, pedido do usuário: "listar fontes e poder selecionar e fazer o
+/// motor para que rode como um video") — formato de cor pedido na recepção. Valores calculados por
+/// FourCC ASCII (mesma técnica já usada pra <see cref="NDIlib_FourCC_video_type_e"/>), conferidos
+/// contra DUAS fontes de terceiros (mesma estratégia de verificação já usada em todo este arquivo,
+/// já que este sandbox não tem acesso aos headers oficiais): o crate público <c>ndi</c>
+/// (docs.rs/ndi, enum <c>NDIlib_recv_color_format_e</c>) e <c>teltek/gst-plugin-ndi</c>
+/// (ndisys.rs). <c>UYVY_BGRA</c> pede à SDK pra devolver UYVY (o mesmo formato que
+/// <see cref="NdiSender"/> já envia — zero conversão nova no caminho de reenvio/Telas) sempre que a
+/// fonte não tiver canal alfa, e cai pra BGRA só nos casos raros com alfa — <see cref="NdiReceiver"/>
+/// confere o <c>FourCC</c> devolvido em cada quadro e nunca assume UYVY cegamente.
+/// </summary>
+internal enum NDIlib_recv_color_format_e
+{
+    NDIlib_recv_color_format_UYVY_BGRA = 0
+}
+
+/// <summary>
+/// Sprint NDI-Receptor (2026-12-20) — qualidade/largura de banda pedida na recepção. Valor conferido
+/// contra as mesmas duas fontes de terceiros citadas em <see cref="NDIlib_recv_color_format_e"/>.
+/// <c>highest</c> (valor 100) é o padrão recomendado pela documentação oficial da NDI SDK pra quem
+/// precisa do quadro cheio (como este projeto, que reenvia/desenha o quadro recebido) — o modo
+/// <c>lowest</c>/"proxy" existe pra quem só precisa de uma prévia pequena, não é o caso aqui.
+/// </summary>
+internal enum NDIlib_recv_bandwidth_e
+{
+    NDIlib_recv_bandwidth_highest = 100
+}
+
+/// <summary>
+/// Sprint NDI-Receptor (2026-12-20) — devolvido por <see cref="NativeMethods.NDIlib_recv_capture_v2"/>
+/// indicando o que (se algo) chegou dentro do timeout pedido. Valores conferidos contra as mesmas
+/// duas fontes de terceiros citadas acima. Este projeto só trata <c>video</c> e <c>none</c>
+/// explicitamente nesta sprint (ver <see cref="NdiReceiver"/>) — áudio/metadata de uma fonte NDI
+/// recebida ficam pra uma sprint futura (escopo mínimo: "rodar como um vídeo" pedido pelo usuário é,
+/// nesta primeira entrega, só o quadro de vídeo).
+/// </summary>
+internal enum NDIlib_frame_type_e
+{
+    NDIlib_frame_type_none = 0,
+    NDIlib_frame_type_video = 1,
+    NDIlib_frame_type_audio = 2,
+    NDIlib_frame_type_metadata = 3,
+    NDIlib_frame_type_error = 4,
+    NDIlib_frame_type_status_change = 100
+}
+
+/// <summary>
+/// Sprint NDI-Receptor (2026-12-20) — parâmetros de criação de um receptor (<c>NdiReceiver</c>).
+/// Layout sequencial exato do struct C <c>NDIlib_recv_create_v3_t</c> (Processing.NDI.Recv.h),
+/// conferido contra as mesmas duas fontes de terceiros já citadas neste arquivo.
+/// <see cref="source_to_connect_to"/> com só <see cref="NDIlib_source_t.p_ndi_name"/> preenchido (o
+/// resto zero) é suficiente pra conectar por NOME — documentado oficialmente pela NDI SDK como
+/// caminho válido sem precisar rodar um Find antes (<see cref="NdiFinder"/> já resolveu o nome uma
+/// vez, só pra preencher o combo da dashboard; reconectar por nome de novo aqui evita manter um
+/// Find vivo só pra isso).
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct NDIlib_recv_create_v3_t
+{
+    public NDIlib_source_t source_to_connect_to;
+    public NDIlib_recv_color_format_e color_format;
+    public NDIlib_recv_bandwidth_e bandwidth;
+
+    [MarshalAs(UnmanagedType.I1)]
+    public bool allow_video_fields;
+
+    /// <summary>Nome deste receptor, só pra diagnóstico do lado de quem envia (ex.: aparece no NDI Studio Monitor da fonte) — nunca lido de volta por este projeto.</summary>
+    public IntPtr p_ndi_recv_name;
+}
+
 internal static class NativeMethods
 {
     /// <summary>
@@ -384,4 +455,43 @@ internal static class NativeMethods
     /// </summary>
     [DllImport(NdiInterop.DllName, CallingConvention = CallingConvention.Cdecl)]
     internal static extern IntPtr NDIlib_find_get_current_sources(IntPtr p_instance, out uint p_no_sources);
+
+    /// <summary>
+    /// Sprint NDI-Receptor (2026-12-20) — cria um receptor conectado a <see cref="NDIlib_recv_create_v3_t.source_to_connect_to"/>,
+    /// ver <see cref="NdiReceiver"/>. Mesma regra de <see cref="NDIlib_send_create"/>/
+    /// <see cref="NDIlib_find_create_v2"/>: só pode ser chamado depois de
+    /// <see cref="NdiRuntime.IsAvailable"/> ser verdadeiro.
+    /// </summary>
+    [DllImport(NdiInterop.DllName, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr NDIlib_recv_create_v3(ref NDIlib_recv_create_v3_t p_create_settings);
+
+    [DllImport(NdiInterop.DllName, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void NDIlib_recv_destroy(IntPtr p_instance);
+
+    /// <summary>
+    /// Bloqueia a thread chamadora até <paramref name="timeout_in_ms"/> esperando um quadro (vídeo,
+    /// áudio ou metadata) chegar — devolve <see cref="NDIlib_frame_type_e.NDIlib_frame_type_none"/>
+    /// se nada chegou dentro do timeout (não é erro, só "nada novo ainda"). <see cref="NdiReceiver"/>
+    /// chama isto num laço, numa thread dedicada própria, nunca na UI thread nem na thread de
+    /// callback do LibVLC — mesmo cuidado de latência já documentado em
+    /// <see cref="NativeMethods.NDIlib_send_send_video_v2"/>.
+    /// </summary>
+    [DllImport(NdiInterop.DllName, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern NDIlib_frame_type_e NDIlib_recv_capture_v2(
+        IntPtr p_instance,
+        out NDIlib_video_frame_v2_t p_video_data,
+        IntPtr p_audio_data,
+        IntPtr p_metadata,
+        uint timeout_in_ms);
+
+    /// <summary>
+    /// Devolve pra SDK a memória de um quadro de vídeo recebido por
+    /// <see cref="NDIlib_recv_capture_v2"/> — OBRIGATÓRIO chamar depois de cada quadro de vídeo
+    /// devolvido (mesmo quando <see cref="NdiReceiver"/> decide ignorá-lo), senão a SDK para de
+    /// entregar quadros novos depois de esgotar seu pool interno de buffers. <see cref="NdiReceiver"/>
+    /// só chama isto DEPOIS do handler de <see cref="NdiReceiver.FrameReady"/> retornar (mesmo
+    /// contrato de lifetime documentado em <see cref="NdiReceiverFrameReadyEventArgs"/>).
+    /// </summary>
+    [DllImport(NdiInterop.DllName, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void NDIlib_recv_free_video_v2(IntPtr p_instance, ref NDIlib_video_frame_v2_t p_video_data);
 }

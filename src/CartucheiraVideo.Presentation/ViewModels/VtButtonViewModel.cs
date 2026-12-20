@@ -106,8 +106,17 @@ public sealed class VtButtonViewModel : ViewModelBase
     /// <summary>Cor customizada pelo operador — nulo = nenhuma. Usado pelo AudioBankViewModel dono pra persistir/restaurar via Configuration.CartridgeOverride.</summary>
     public string? ColorOverride => _colorOverride;
 
-    /// <summary>Caminho completo do arquivo de áudio real por trás deste cartucho — usado pelo AudioBankViewModel pra carregar no Engine e como chave de persistência dos overrides. Vazio nos cartuchos de exemplo (mockup).</summary>
+    /// <summary>Caminho completo do arquivo de áudio real por trás deste cartucho — usado pelo AudioBankViewModel pra carregar no Engine e como chave de persistência dos overrides. Vazio nos cartuchos de exemplo (mockup). Sprint NDI-Receptor (2026-12-20): para um cartucho de fonte NDI (<see cref="IsNdiSource"/>), este mesmo campo guarda o NOME da fonte NDI em vez de um caminho de arquivo (ver CartucheiraCartridgeRecord.Kind no backend) — quem usa isto já checa <see cref="IsNdiSource"/> antes de tratar o valor como um caminho de disco.</summary>
     public string FilePath => _pad.Media.Path;
+
+    /// <summary>
+    /// Sprint NDI-Receptor (2026-12-20): verdadeiro quando este cartucho representa uma fonte NDI ao
+    /// vivo (criado pela dashboard web via "Criar cartucho desta fonte", ver index.html/app.js) em vez
+    /// de um arquivo de vídeo real. Usado pelo <see cref="VideoBankViewModel"/> dono pra decidir se
+    /// Play/Stop devem acionar o <c>NdiReceiver</c> (motor de recepção ao vivo) em vez do
+    /// carregamento normal via LibVLC — ver comentário completo em VideoBankViewModel.PlayPad.
+    /// </summary>
+    public bool IsNdiSource => _pad.Media.MediaType == MediaType.Ndi;
 
     /// <summary>Sprint Cartucheira-Dashboard (2026-11-23) — passthrough de <see cref="Core.AudioPad.DashboardCartridgeId"/>: não-nulo quando este cartucho vem de um Programa gerenciado pela dashboard web (ver comentário completo lá).</summary>
     public string? DashboardCartridgeId => _pad.DashboardCartridgeId;

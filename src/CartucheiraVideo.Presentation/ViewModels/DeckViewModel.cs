@@ -1381,6 +1381,71 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
+    /// Sprint NDI-Receptor (2026-12-20): ponto de entrada ADITIVO pro <see cref="VideoBankViewModel"/>
+    /// dono ligar este Deck numa fonte NDI ao vivo (recebida por um <c>Ndi.NdiReceiver</c> que o
+    /// próprio bank possui — <see cref="DeckViewModel"/> não sabe nada sobre NDI-recepção, só recebe
+    /// os quadros já prontos via <see cref="FeedExternalVideoFrame"/>). Deliberadamente NÃO chama
+    /// <see cref="_engine"/>.Play() nem o callback <c>_onPlay</c> — não existe nenhum arquivo/mídia
+    /// real carregado no LibVLC pra tocar; só queremos que o Deck PAREÇA e SE COMPORTE como se
+    /// estivesse tocando (pro operador, pro vMix/Resolume, pro NDI-out e pras Telas, que são todos
+    /// downstream de <see cref="State"/>/<see cref="ForwardFrameToScreens"/>, nunca de "quem" está
+    /// alimentando os quadros). Importante: <see cref="State"/> = Playing aqui é o que faz
+    /// <see cref="UpdateBackgroundArtIdleSender"/> suspender a arte de fundo automaticamente (mesma
+    /// checagem que já usa pra playback de arquivo normal) — sem isso, o timer de idle brigaria com
+    /// os quadros NDI ao vivo na mesma saída.
+    /// </summary>
+    public void BeginExternalFeed(string sourceLabel)
+    {
+        _loadedFilePath = null;
+        LoadedFileName = string.IsNullOrWhiteSpace(sourceLabel) ? "Fonte NDI" : sourceLabel;
+
+        // Sprint NDI-Receptor (2026-12-20): sem isto, CurrentTime/RemainingTime/Progress ficariam
+        // CONGELADOS no último valor de verdade que este MESMO canal reportou (o _engine nunca dispara
+        // PositionChanged pra uma fonte NDI — nada foi carregado nele) — por exemplo, o canal mostraria
+        // "02:15"/45% de um vídeo de arquivo tocado antes, agora completamente desatualizado e
+        // enganoso. "AO VIVO" é honesto: não existe duração/posição nenhuma pra uma fonte ao vivo.
+        _duration = null;
+        Progress = 0;
+        CurrentTime = "AO VIVO";
+        RemainingTime = "AO VIVO";
+        DurationDisplay = "AO VIVO";
+
+        State = DeckPlaybackState.Playing;
+    }
+
+    /// <summary>
+    /// Contraparte de <see cref="BeginExternalFeed"/> — chamado pelo <see cref="VideoBankViewModel"/>
+    /// dono ao parar/trocar a fonte NDI (ou ao descartar o <c>NdiReceiver</c>). Deliberadamente NÃO
+    /// chama <see cref="_engine"/>.Stop()/Clear() (nunca houve nada carregado ali) nem <c>_onStop</c>
+    /// — quem decide se a Cartucheira volta a tocar é o <see cref="VideoBankViewModel"/> dono, exatamente
+    /// como já faz hoje pro Stop de um vídeo de arquivo normal.
+    /// </summary>
+    public void EndExternalFeed()
+    {
+        _loadedFilePath = null;
+        LoadedFileName = "Vazio";
+        ResetToCue();
+    }
+
+    /// <summary>
+    /// Sprint NDI-Receptor (2026-12-20): recebe um quadro já capturado por um <c>Ndi.NdiReceiver</c>
+    /// externo (dono: <see cref="VideoBankViewModel"/>) e o repassa pro MESMO caminho de saída que um
+    /// quadro de arquivo normal usaria (<see cref="_ndiSender"/>/<see cref="ForwardFrameToScreens"/>)
+    /// — assim vMix/Resolume/Telas continuam consumindo o NDI-out/telas DESTE Deck sem saber ou se
+    /// importar que a origem agora é uma fonte NDI recebida em vez de um arquivo tocado pelo LibVLC.
+    /// Deliberadamente usa <see cref="Engine.EngineFrameReadyEventArgs"/> (tipo do Engine, não do
+    /// Ndi) só pra reaproveitar <see cref="ForwardFrameToScreens"/> sem duplicar lógica — a
+    /// Presentation já referencia tanto Engine quanto Ndi, então este "wrapping" não cria nenhum
+    /// acoplamento novo entre os dois projetos leaf. Chamado na mesma thread de captura do
+    /// NdiReceiver (nunca a UI thread), mesma convenção de <see cref="OnEngineFrameReady"/>.
+    /// </summary>
+    public void FeedExternalVideoFrame(IntPtr data, int width, int height, int strideBytes)
+    {
+        _ndiSender?.SendFrame(data, width, height, strideBytes);
+        ForwardFrameToScreens(new Engine.EngineFrameReadyEventArgs(data, width, height, strideBytes));
+    }
+
+    /// <summary>
     /// Repassa o quadro direto pro NdiSender, na MESMA thread do LibVLC que o disparou (SEM
     /// RunOnUiThread) — decisao deliberada: NdiSender.SendFrame nunca toca em estado ligado a
     /// binding do WPF, e marshalar pra UI thread aqui so acrescentaria latencia sem necessidade,

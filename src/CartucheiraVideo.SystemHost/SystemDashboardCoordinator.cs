@@ -109,6 +109,11 @@ public sealed class SystemDashboardCoordinator : IDisposable
         host.RegisterApiRoute("PUT", "/api/playlist/laudas", (_, body, user) => HandleUpdateLauda(rootFolder, body, user, _getSettings().GcFieldLayout));
         host.RegisterApiRoute("PUT", "/api/playlist/laudas/reorder", (_, body, user) => HandleReorderLaudas(rootFolder, body, user));
         host.RegisterApiRoute("GET", "/api/playlist/background-art-presets", (_, _, _) => HandleListBackgroundArtPresets());
+
+        // Sprint NDI-Receptor (2026-12-20): rota única, fora do laço por banco abaixo — a descoberta
+        // de fontes NDI na rede não é específica de Vinhetas/Trilhas/Vídeos, é a mesma lista pra
+        // qualquer banco que for criar um cartucho de fonte NDI.
+        host.RegisterApiRoute("GET", "/api/cartucheira/ndi-sources", (_, _, _) => HandleListNdiSources());
         host.RegisterUploadRoute("PUT", "/api/playlist/laudas/vt", (query, stream, user) => HandleUploadFile(rootFolder, query, stream, PlaylistUploadKind.Video, user));
         host.RegisterUploadRoute("PUT", "/api/playlist/laudas/imagem", (query, stream, user) => HandleUploadFile(rootFolder, query, stream, PlaylistUploadKind.Image, user));
 
@@ -135,6 +140,14 @@ public sealed class SystemDashboardCoordinator : IDisposable
             host.RegisterApiRoute("PUT", $"/api/cartucheira/{bankKey}/cartridges/reorder", (_, body, user) => HandleReorderCartridges(getRootFolder(), body, user));
             host.RegisterApiRoute("DELETE", $"/api/cartucheira/{bankKey}/cartridges", (query, _, user) => HandleDeleteCartridge(getRootFolder(), query, user));
             host.RegisterUploadRoute("PUT", $"/api/cartucheira/{bankKey}/cartridges/upload", (query, stream, user) => HandleUploadCartridge(getRootFolder(), query, stream, user));
+
+            // Sprint NDI-Receptor (2026-12-20): caminho de criação alternativo ao upload acima — um
+            // cartucho de FONTE NDI, sem nenhum arquivo em disco (ver CartucheiraFileStore.CreateNdiCartridge).
+            // Registrado pros quatro bancos (igual todas as outras rotas deste laço) por simplicidade
+            // — a dashboard só mostra a opção "Fonte NDI" nas telas de Vídeo (ver app.js), mas nada
+            // no servidor impede tecnicamente um cartucho de Vinhetas/Trilhas também ser uma fonte
+            // NDI se uma sprint futura decidir permitir isso.
+            host.RegisterApiRoute("POST", $"/api/cartucheira/{bankKey}/cartridges/ndi", (_, body, user) => HandleCreateNdiCartridge(getRootFolder(), body, user));
         }
 
         var result = host.Start();
@@ -834,7 +847,45 @@ public sealed class SystemDashboardCoordinator : IDisposable
     }
 
     private static CartucheiraCartridgeDto ToCartridgeDto(CartucheiraCartridgeRecord cartridge) =>
-        new(cartridge.Id, cartridge.Order, cartridge.Title, cartridge.FileName, cartridge.Color);
+        new(cartridge.Id, cartridge.Order, cartridge.Title, cartridge.FileName, cartridge.Color, cartridge.Kind);
+
+    /// <summary>Sprint NDI-Receptor (2026-12-20) — "Buscar fontes NDI" da dashboard. Nunca lança (ver <c>NdiFinder.FindSources</c>): sem NDI Runtime nesta máquina, devolve lista vazia.</summary>
+    private static PlaylistDashboardResponse HandleListNdiSources()
+    {
+        var sources = CartucheiraVideo.Ndi.NdiFinder.FindSources();
+        return PlaylistDashboardResponse.Json(JsonSerializer.Serialize(sources, JsonOptions));
+    }
+
+    private static PlaylistDashboardResponse HandleCreateNdiCartridge(string? rootFolder, string? body, AuthenticatedDashboardUser user)
+    {
+        if (string.IsNullOrWhiteSpace(rootFolder))
+        {
+            return PlaylistDashboardResponse.PlainTextError(400, "pasta raiz deste banco ainda não foi configurada em Configurações → Cartucheira, no app da Cartucheira (desktop).");
+        }
+
+        CreateNdiCartridgeRequest? request;
+        try
+        {
+            request = string.IsNullOrWhiteSpace(body) ? null : JsonSerializer.Deserialize<CreateNdiCartridgeRequest>(body, JsonOptions);
+        }
+        catch (JsonException)
+        {
+            return PlaylistDashboardResponse.PlainTextError(400, "corpo da requisição inválido (esperado JSON com \"programId\" e \"ndiSourceName\").");
+        }
+
+        if (request is null || string.IsNullOrWhiteSpace(request.ProgramId) || string.IsNullOrWhiteSpace(request.NdiSourceName))
+        {
+            return PlaylistDashboardResponse.PlainTextError(400, "\"programId\" e \"ndiSourceName\" são obrigatórios.");
+        }
+
+        var (ok, error, cartridge) = CartucheiraFileStore.CreateNdiCartridge(rootFolder, request.ProgramId, request.Title ?? request.NdiSourceName, request.NdiSourceName, request.Color);
+        if (!ok || cartridge is null)
+        {
+            return PlaylistDashboardResponse.PlainTextError(400, error ?? "erro desconhecido.");
+        }
+
+        return PlaylistDashboardResponse.Json(JsonSerializer.Serialize(ToCartridgeDto(cartridge), JsonOptions));
+    }
 
     private static LaudaDto ToLaudaDto(PlaylistLaudaRecord lauda) => new(
         lauda.Id,
@@ -938,7 +989,9 @@ public sealed class SystemDashboardCoordinator : IDisposable
 
     private sealed record CreateCartucheiraProgramRequest(string? Name);
 
-    private sealed record CartucheiraCartridgeDto(string Id, int Order, string Title, string FileName, string? Color);
+    private sealed record CartucheiraCartridgeDto(string Id, int Order, string Title, string FileName, string? Color, string? Kind);
+
+    private sealed record CreateNdiCartridgeRequest(string? ProgramId, string? Title, string? NdiSourceName, string? Color);
 
     private sealed record RenameCartridgeRequest(string? ProgramId, string? CartridgeId, string? Title);
 

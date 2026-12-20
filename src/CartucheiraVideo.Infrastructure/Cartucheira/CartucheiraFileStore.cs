@@ -5,8 +5,21 @@ namespace CartucheiraVideo.Infrastructure.Cartucheira;
 /// <summary>Um Programa de uma Cartucheira (Vinhetas ou Trilhas), no vocabulário cru desta camada — ver comentário de classe de <see cref="CartucheiraFileStore"/>.</summary>
 public sealed record CartucheiraProgramRecord(string Id, string Name, string FolderName);
 
-/// <summary>Um cartucho (botão) dentro de um Programa, no vocabulário cru desta camada. <see cref="Color"/> nulo = sem cor escolhida ainda nesta sprint (quem exibe decide a cor padrão do banco, igual <c>AudioBankViewModel.PadColorFor</c> já fazia pra cartuchos sem override).</summary>
-public sealed record CartucheiraCartridgeRecord(string Id, int Order, string Title, string FileName, string? Color);
+/// <summary>
+/// Um cartucho (botão) dentro de um Programa, no vocabulário cru desta camada. <see cref="Color"/>
+/// nulo = sem cor escolhida ainda nesta sprint (quem exibe decide a cor padrão do banco, igual
+/// <c>AudioBankViewModel.PadColorFor</c> já fazia pra cartuchos sem override).
+///
+/// <see cref="Kind"/> (Sprint NDI-Receptor, 2026-12-20) discrimina o TIPO deste cartucho — nulo (ou
+/// qualquer valor diferente de <see cref="CartucheiraFileStore.NdiCartridgeKind"/>) é o padrão
+/// histórico, um arquivo de verdade enviado por upload, e <see cref="FileName"/> é o nome do
+/// arquivo dentro da pasta do Programa. Quando <see cref="Kind"/> é
+/// <see cref="CartucheiraFileStore.NdiCartridgeKind"/> (ver <see cref="CartucheiraFileStore.CreateNdiCartridge"/>),
+/// este cartucho NÃO tem arquivo nenhum em disco — <see cref="FileName"/> guarda, em vez disso, o
+/// NOME da fonte NDI escolhida (mesmo campo reaproveitado de propósito, pra não precisar de uma
+/// segunda estrutura em disco só pra isto).
+/// </summary>
+public sealed record CartucheiraCartridgeRecord(string Id, int Order, string Title, string FileName, string? Color, string? Kind = null);
 
 /// <summary>
 /// Leitura/escrita em disco do módulo Vinhetas/Trilhas da dashboard web — Sprint
@@ -50,6 +63,9 @@ public static class CartucheiraFileStore
 {
     private const string ProgramsIndexFileName = "programs.json";
     private const string CartridgesIndexFileName = "cartuchos.json";
+
+    /// <summary>Valor de <see cref="CartucheiraCartridgeRecord.Kind"/> pra um cartucho de fonte NDI (ver <see cref="CreateNdiCartridge"/>) — nunca um arquivo real em disco.</summary>
+    public const string NdiCartridgeKind = "ndi";
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
@@ -188,6 +204,50 @@ public static class CartucheiraFileStore
         }
     }
 
+    /// <summary>
+    /// Sprint NDI-Receptor (2026-12-20) — cria um cartucho de FONTE NDI, sem nenhum upload/arquivo
+    /// em disco (ver comentário completo em <see cref="CartucheiraCartridgeRecord.Kind"/>). Mesmo
+    /// esquema de Ordem/criação de <see cref="UploadCartridge"/> (última + 1), só que
+    /// <paramref name="ndiSourceName"/> vai direto pro campo <c>FileName</c> do registro em vez de
+    /// um nome de arquivo gerado a partir de um upload.
+    /// </summary>
+    public static (bool Ok, string? Error, CartucheiraCartridgeRecord? Cartridge) CreateNdiCartridge(string rootFolder, string programId, string title, string ndiSourceName, string? color)
+    {
+        if (string.IsNullOrWhiteSpace(ndiSourceName))
+        {
+            return (false, "nome da fonte NDI não pode ser vazio.", null);
+        }
+
+        var (resolveOk, resolveError, programFolder) = ResolveProgramFolder(rootFolder, programId);
+        if (!resolveOk || programFolder is null)
+        {
+            return (false, resolveError, null);
+        }
+
+        try
+        {
+            Directory.CreateDirectory(programFolder);
+
+            var (ok, error, index) = ReadCartridgesIndex(programFolder);
+            if (!ok)
+            {
+                return (false, error, null);
+            }
+
+            var nextOrder = index!.Cartridges.Count == 0 ? 1 : index.Cartridges.Max(c => c.Order) + 1;
+            var resolvedTitle = string.IsNullOrWhiteSpace(title) ? ndiSourceName : title.Trim();
+            var entry = new CartridgeEntryDto(Guid.NewGuid().ToString(), nextOrder, resolvedTitle, ndiSourceName, string.IsNullOrWhiteSpace(color) ? null : color.Trim(), Kind: NdiCartridgeKind);
+            index.Cartridges.Add(entry);
+
+            var writeError = WriteJson(Path.Combine(programFolder, CartridgesIndexFileName), index);
+            return writeError is not null ? (false, writeError, null) : (true, null, ToCartridgeRecord(entry));
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message, null);
+        }
+    }
+
     public static (bool Ok, string? Error, CartucheiraCartridgeRecord? Cartridge) RenameCartridge(string rootFolder, string programId, string cartridgeId, string title)
     {
         var resolvedTitle = string.IsNullOrWhiteSpace(title) ? "(sem nome)" : title.Trim();
@@ -315,7 +375,7 @@ public static class CartucheiraFileStore
 
     private static CartucheiraProgramRecord ToProgramRecord(ProgramEntryDto dto) => new(dto.Id, dto.Name, dto.FolderName);
 
-    private static CartucheiraCartridgeRecord ToCartridgeRecord(CartridgeEntryDto dto) => new(dto.Id, dto.Order, dto.Title, dto.FileName, dto.Color);
+    private static CartucheiraCartridgeRecord ToCartridgeRecord(CartridgeEntryDto dto) => new(dto.Id, dto.Order, dto.Title, dto.FileName, dto.Color, dto.Kind);
 
     private static (bool Ok, string? Error, string? ProgramFolder) ResolveProgramFolder(string rootFolder, string programId)
     {
@@ -424,7 +484,7 @@ public static class CartucheiraFileStore
 
     private sealed record ProgramsIndexDto(List<ProgramEntryDto> Programs);
 
-    private sealed record CartridgeEntryDto(string Id, int Order, string Title, string FileName, string? Color);
+    private sealed record CartridgeEntryDto(string Id, int Order, string Title, string FileName, string? Color, string? Kind = null);
 
     private sealed record CartridgesIndexDto(List<CartridgeEntryDto> Cartridges);
 }

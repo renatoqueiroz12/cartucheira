@@ -31,6 +31,15 @@
     <ProjectReference Include="..\CartucheiraVideo.Configuration\CartucheiraVideo.Configuration.csproj" />
     <ProjectReference Include="..\CartucheiraVideo.Infrastructure\CartucheiraVideo.Infrastructure.csproj" />
     <ProjectReference Include="..\CartucheiraVideo.Api\CartucheiraVideo.Api.csproj" />
+    <!--
+      Sprint NDI-Receptor (2026-12-20): referência nova — a dashboard web (servida POR ESTE
+      processo, não pela Cartucheira desktop) precisa chamar NdiFinder.FindSources() pro botão
+      "Buscar fontes NDI" na criação de um cartucho de Vídeo. Não quebra a regra de "zero
+      ProjectReference entre Core/Engine/Ndi/Infrastructure/Api/Configuration" (essa regra é sobre
+      esses projetos não se referenciarem ENTRE SI) — SystemHost, como a Presentation, é um
+      composition root de app, já referenciando vários deles.
+    -->
+    <ProjectReference Include="..\CartucheiraVideo.Ndi\CartucheiraVideo.Ndi.csproj" />
   </ItemGroup>
 
   <!--

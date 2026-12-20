@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Input;
 using CartucheiraVideo.Core;
 using CartucheiraVideo.Infrastructure.Cartucheira;
+using CartucheiraVideo.Ndi;
 using CartucheiraVideo.Presentation.Mvvm;
 using CartucheiraVideo.Presentation.Views;
 using MediaPlayer = LibVLCSharp.Shared.MediaPlayer;
@@ -55,10 +56,11 @@ namespace CartucheiraVideo.Presentation.ViewModels;
 /// só" não mudou — só o cadastro/conteúdo virou independente por card). Ver <see cref="SiblingBank"/>
 /// pra como as duas instâncias se mantêm sincronizadas ao disputar o mesmo canal.
 /// </summary>
-public sealed class VideoBankViewModel : ViewModelBase
+public sealed class VideoBankViewModel : ViewModelBase, IDisposable
 {
     private readonly Action<string> _onStatus;
     private readonly DeckViewModel _outputChannel;
+    private NdiReceiver? _ndiReceiver;
     private string _name;
     private string? _rootFolderPath;
     private string? _currentProgramPath;
@@ -411,14 +413,27 @@ public sealed class VideoBankViewModel : ViewModelBase
         var number = 1;
         foreach (var cartridge in cartridges)
         {
-            var filePath = Path.Combine(programFolderPath, cartridge.FileName);
-            var mediaItem = new MediaItem
-            {
-                Name = cartridge.Title,
-                Path = filePath,
-                MediaType = MediaType.Video,
-                FileSize = SafeFileSize(filePath)
-            };
+            // Sprint NDI-Receptor (2026-12-20): um cartucho de fonte NDI (criado pela dashboard web
+            // via "Criar cartucho desta fonte") guarda o NOME da fonte NDI dentro do mesmo campo
+            // FileName — ver CartucheiraCartridgeRecord.Kind no backend pro porquê. Diferente de um
+            // cartucho de arquivo normal, NÃO combinamos com programFolderPath (não é um caminho de
+            // disco) nem lemos o tamanho do arquivo (não existe arquivo nenhum).
+            var isNdi = cartridge.Kind == CartucheiraFileStore.NdiCartridgeKind;
+            var mediaItem = isNdi
+                ? new MediaItem
+                {
+                    Name = cartridge.Title,
+                    Path = cartridge.FileName,
+                    MediaType = MediaType.Ndi,
+                    FileSize = 0
+                }
+                : new MediaItem
+                {
+                    Name = cartridge.Title,
+                    Path = Path.Combine(programFolderPath, cartridge.FileName),
+                    MediaType = MediaType.Video,
+                    FileSize = SafeFileSize(Path.Combine(programFolderPath, cartridge.FileName))
+                };
 
             var pad = new AudioPad
             {
@@ -472,6 +487,17 @@ public sealed class VideoBankViewModel : ViewModelBase
         // da irmã; o Load/Play abaixo já vai substituir o conteúdo do canal de qualquer forma).
         SiblingBank?.NotifyChannelStopped();
 
+        // Sprint NDI-Receptor (2026-12-20): cartucho de fonte NDI ao vivo — motor de RECEPÇÃO
+        // (NdiReceiver), nunca o carregamento normal via LibVLC (_outputChannel.Load exige um
+        // caminho de arquivo de verdade; pad.FilePath aqui é só o NOME da fonte NDI). Loop também não
+        // se aplica (ver comentário de OnPadOverrideChanged) — por isso SyncLoopState não é chamado
+        // neste ramo.
+        if (pad.IsNdiSource)
+        {
+            PlayNdiPad(pad);
+            return;
+        }
+
         _outputChannel.Load(pad.FilePath);
         SyncLoopState(pad);
 
@@ -489,6 +515,76 @@ public sealed class VideoBankViewModel : ViewModelBase
         ClearPadUiOnly(previousPad);
     }
 
+    /// <summary>
+    /// Sprint NDI-Receptor (2026-12-20): conecta um <see cref="NdiReceiver"/> dedicado na fonte NDI
+    /// deste cartucho (<see cref="VtButtonViewModel.FilePath"/> guarda o NOME da fonte, não um
+    /// caminho de arquivo — ver comentário de <see cref="LoadCartridgesFromDashboard"/>) e liga o
+    /// canal de saída (<see cref="DeckViewModel.BeginExternalFeed"/>) SEM passar pelo
+    /// <see cref="DeckViewModel.Load"/>/<see cref="DeckViewModel.PlayCommand"/> normais — não existe
+    /// nenhum arquivo de mídia aqui, só quadros ao vivo recebidos pela rede (ver
+    /// <see cref="OnNdiFrameReady"/>, repassado direto pro mesmo caminho de saída NDI-out/Telas que um
+    /// vídeo de arquivo normal usaria). <see cref="DisposeNdiReceiver"/> é sempre chamado primeiro —
+    /// idempotente, garante que nunca haja dois receptores de rede abertos ao mesmo tempo mesmo que
+    /// este método seja chamado duas vezes seguidas por engano.
+    ///
+    /// Risco conhecido: este é o único caminho novo desta sprint que toca em código nativo/interop
+    /// (P/Invoke da NDI SDK) nunca testado numa máquina real — qualquer exceção na criação do
+    /// receptor é capturada e reportada como status, nunca derruba o programa; mas uma falha DENTRO
+    /// da thread de captura nativa (ver <c>NdiReceiver.CaptureLoop</c>) está fora do alcance deste
+    /// try/catch, por construção (threads separadas não propagam exceção pra quem as criou).
+    /// </summary>
+    private void PlayNdiPad(VtButtonViewModel pad)
+    {
+        DisposeNdiReceiver();
+
+        try
+        {
+            var receiver = new NdiReceiver(pad.FilePath);
+            receiver.FrameReady += OnNdiFrameReady;
+            _ndiReceiver = receiver;
+        }
+        catch (Exception ex)
+        {
+            _onStatus($"\"{pad.Name}\": falha ao conectar na fonte NDI ({ex.Message}).");
+            return;
+        }
+
+        _outputChannel.BeginExternalFeed(pad.Name);
+
+        var previousPad = NowPlaying;
+        NowPlaying = pad;
+        pad.IsPlaying = true;
+        ClearPadUiOnly(previousPad);
+
+        _onStatus($"\"{pad.Name}\": conectado à fonte NDI ao vivo ({Name}).");
+    }
+
+    /// <summary>
+    /// Consumidor único do <see cref="NdiReceiver.FrameReady"/> — chamado na thread de captura
+    /// dedicada do receptor (nunca a UI thread, mesma convenção documentada em
+    /// <see cref="DeckViewModel.OnEngineFrameReady"/>). Só repassa os quatro campos primitivos do
+    /// quadro pro canal de saída (<see cref="DeckViewModel.FeedExternalVideoFrame"/>) — propositalmente
+    /// sem referenciar nenhum tipo de <c>CartucheiraVideo.Engine</c> aqui, esse "wrapping" já acontece
+    /// dentro do próprio Deck.
+    /// </summary>
+    private void OnNdiFrameReady(object? sender, NdiReceiverFrameReadyEventArgs e)
+    {
+        _outputChannel.FeedExternalVideoFrame(e.Data, e.Width, e.Height, e.StrideBytes);
+    }
+
+    /// <summary>Descarta o receptor NDI ativo, se houver — idempotente (sem efeito se já nulo). Sempre chamado antes de abrir um novo (<see cref="PlayNdiPad"/>) e ao parar/trocar de cartucho (<see cref="Stop"/>).</summary>
+    private void DisposeNdiReceiver()
+    {
+        if (_ndiReceiver is null)
+        {
+            return;
+        }
+
+        _ndiReceiver.FrameReady -= OnNdiFrameReady;
+        _ndiReceiver.Dispose();
+        _ndiReceiver = null;
+    }
+
     private void Stop()
     {
         if (NowPlaying is null)
@@ -496,7 +592,17 @@ public sealed class VideoBankViewModel : ViewModelBase
             return;
         }
 
-        if (_outputChannel.StopCommand.CanExecute(null))
+        // Sprint NDI-Receptor (2026-12-20): um cartucho de fonte NDI nunca passou pelo
+        // _outputChannel.Load/PlayCommand normais (ver PlayNdiPad) — StopCommand.CanExecute até
+        // poderia retornar verdadeiro (State == Playing), mas executá-lo chamaria _engine.Stop() sem
+        // nunca ter havido nada carregado nele. EndExternalFeed é a contraparte correta de
+        // BeginExternalFeed, exatamente como StopCommand/Stop() é a contraparte de Load/PlayCommand.
+        if (NowPlaying.IsNdiSource)
+        {
+            DisposeNdiReceiver();
+            _outputChannel.EndExternalFeed();
+        }
+        else if (_outputChannel.StopCommand.CanExecute(null))
         {
             _outputChannel.StopCommand.Execute(null);
         }
@@ -515,6 +621,15 @@ public sealed class VideoBankViewModel : ViewModelBase
     /// </summary>
     private void OnPadOverrideChanged(VtButtonViewModel pad)
     {
+        // Sprint NDI-Receptor (2026-12-20): loop não faz sentido pra uma fonte ao vivo — o selo de
+        // loop continua aparecendo no cartucho (o menu de contexto Ctrl+clique direito é compartilhado
+        // com Vinhetas/Trilhas/vídeo de arquivo, não dá pra escondê-lo só pra este tipo de cartucho),
+        // mas o estado nunca é repassado pro motor de saída.
+        if (pad.IsNdiSource)
+        {
+            return;
+        }
+
         if (ReferenceEquals(NowPlaying, pad))
         {
             SyncLoopState(pad);
@@ -591,4 +706,13 @@ public sealed class VideoBankViewModel : ViewModelBase
             _onStatus($"Banco renomeado para \"{Name}\".");
         }
     }
+
+    /// <summary>
+    /// Sprint NDI-Receptor (2026-12-20): descarta um <see cref="NdiReceiver"/> eventualmente ativo ao
+    /// fechar o programa (chamado pelo <see cref="MainViewModel.Dispose"/>) — sem isto, a thread de
+    /// captura de rede dedicada (<c>NdiReceiver.CaptureLoop</c>) e o handle nativo da NDI SDK
+    /// ficariam vazando até o processo inteiro morrer, em vez de encerrar de forma limpa igual a todo
+    /// outro canal deste ViewModel (Deck/motor de áudio).
+    /// </summary>
+    public void Dispose() => DisposeNdiReceiver();
 }

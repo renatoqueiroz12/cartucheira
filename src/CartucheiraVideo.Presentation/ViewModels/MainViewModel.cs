@@ -487,7 +487,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// arquitetura/versao-atual.md (doc do projeto) pro numero mais recente entregue, fonte de
     /// verdade entre sessoes.
     /// </summary>
-    public string VersionLabel => "v1.0.124";
+    public string VersionLabel => "v1.0.125";
 
     public DeckViewModel DeckA { get; }
 
@@ -1819,6 +1819,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         VideosChannel.Dispose();
         VinhetasBank.Dispose();
         TrilhasBank.Dispose();
+        // Sprint NDI-Receptor (2026-12-20): nono/décimo canal a encerrar — descarta um NdiReceiver
+        // eventualmente ativo em qualquer um dos dois cards de Vídeo (idempotente; no máximo um dos
+        // dois tem um receptor de verdade aberto, já que os dois compartilham o mesmo VideosChannel).
+        VideosBankVinhetas.Dispose();
+        VideosBankTrilhas.Dispose();
 
         // Sprint Comando Externo (2026-08-10): encerra o atalho global de teclado (desregistra as
         // duas teclas e derruba a thread/janela de mensagem dedicada), o servidor HTTP local e o

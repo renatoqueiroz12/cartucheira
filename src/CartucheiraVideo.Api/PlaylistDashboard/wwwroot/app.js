@@ -605,7 +605,7 @@ function cartNormalizeColorForInput(bank, hex) {
   return CART_DEFAULT_COLOR[bank];
 }
 
-function createCartucheiraModule(bank) {
+function createCartucheiraModule(bank, options = {}) {
   const programsSection = document.getElementById(`${bank}-programs-section`);
   const cartridgesSection = document.getElementById(`${bank}-cartridges-section`);
   const programsList = document.getElementById(`${bank}-programs-list`);
@@ -619,6 +619,15 @@ function createCartucheiraModule(bank) {
   const uploadStatus = document.getElementById(`${bank}-upload-status`);
   const cartridgesList = document.getElementById(`${bank}-cartridges-list`);
   const cartridgesError = document.getElementById(`${bank}-cartridges-error`);
+
+  // Sprint NDI-Receptor (2026-12-20): só os bancos de Vídeo passam supportsNdi (ver instanciação no
+  // fim deste arquivo) — Vinhetas/Trilhas (áudio) não têm estes elementos no HTML, por isso os
+  // getElementById ficam condicionados aqui.
+  const supportsNdi = options.supportsNdi === true;
+  const ndiSourceSelect = supportsNdi ? document.getElementById(`${bank}-ndi-source-select`) : null;
+  const ndiRefreshButton = supportsNdi ? document.getElementById(`${bank}-ndi-refresh-button`) : null;
+  const ndiCreateButton = supportsNdi ? document.getElementById(`${bank}-ndi-create-button`) : null;
+  const ndiStatus = supportsNdi ? document.getElementById(`${bank}-ndi-status`) : null;
 
   let selectedProgramId = null;
   let currentCartridges = [];
@@ -702,7 +711,10 @@ function createCartucheiraModule(bank) {
       });
       const details = document.createElement("div");
       details.className = "lauda-details";
-      details.textContent = cartridge.fileName;
+      // Sprint NDI-Receptor (2026-12-20): um cartucho de fonte NDI guarda o NOME da fonte no mesmo
+      // campo fileName (ver comentário completo em CartucheiraCartridgeRecord.Kind) — mostrado aqui
+      // com um rótulo diferente pra não parecer um nome de arquivo real.
+      details.textContent = cartridge.kind === "ndi" ? `Fonte NDI ao vivo: ${cartridge.fileName}` : cartridge.fileName;
       body.appendChild(title);
       body.appendChild(details);
 
@@ -837,6 +849,71 @@ function createCartucheiraModule(bank) {
     await loadCartridges();
   }
 
+  // Sprint NDI-Receptor (2026-12-20): só existe para bancos de Vídeo (supportsNdi === true — ver
+  // elementos condicionados no topo da factory). Busca as fontes NDI visíveis na rede agora mesmo
+  // (via NdiFinder, já existente e funcional no SystemHost) e preenche o <select>. Não guarda nada
+  // ainda — só lista, igual ao pedido do usuário ("LISTAR FONTES E PODER SELECIONAR").
+  async function refreshNdiSources() {
+    if (!supportsNdi) {
+      return;
+    }
+    ndiStatus.classList.remove("hidden");
+    ndiStatus.textContent = "Buscando fontes NDI na rede...";
+    try {
+      const sources = await apiGet("/api/cartucheira/ndi-sources");
+      ndiSourceSelect.innerHTML = "";
+      if (!sources || sources.length === 0) {
+        const option = document.createElement("option");
+        option.value = "";
+        option.textContent = "(nenhuma fonte NDI encontrada)";
+        ndiSourceSelect.appendChild(option);
+      } else {
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = "Selecione uma fonte...";
+        ndiSourceSelect.appendChild(placeholder);
+        for (const sourceName of sources) {
+          const option = document.createElement("option");
+          option.value = sourceName;
+          option.textContent = sourceName;
+          ndiSourceSelect.appendChild(option);
+        }
+      }
+      ndiStatus.textContent = `${sources ? sources.length : 0} fonte(s) NDI encontrada(s).`;
+    } catch (err) {
+      ndiStatus.textContent = `Falha ao buscar fontes NDI: ${err.message}`;
+    }
+  }
+
+  // Sprint NDI-Receptor (2026-12-20): cria um cartucho "ao vivo" que, ao ser tocado, conecta no motor
+  // de recepção NDI em vez de abrir um arquivo (ver CartucheiraCartridgeRecord.Kind == "ndi" e
+  // CartucheiraFileStore.CreateNdiCartridge no backend).
+  async function createNdiCartridge() {
+    if (!supportsNdi) {
+      return;
+    }
+    const sourceName = ndiSourceSelect.value;
+    if (!sourceName) {
+      ndiStatus.classList.remove("hidden");
+      ndiStatus.textContent = "Selecione uma fonte NDI na lista antes de criar o cartucho.";
+      return;
+    }
+    ndiStatus.classList.remove("hidden");
+    ndiStatus.textContent = `Criando cartucho para "${sourceName}"...`;
+    try {
+      await apiPost(`/api/cartucheira/${bank}/cartridges/ndi`, {
+        programId: selectedProgramId,
+        title: sourceName,
+        ndiSourceName: sourceName,
+      });
+      ndiStatus.textContent = "";
+      ndiStatus.classList.add("hidden");
+      await loadCartridges();
+    } catch (err) {
+      ndiStatus.textContent = `Falha ao criar cartucho NDI: ${err.message}`;
+    }
+  }
+
   newProgramForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     clearModuleError();
@@ -851,6 +928,10 @@ function createCartucheiraModule(bank) {
 
   backButton.addEventListener("click", backToPrograms);
   uploadInput.addEventListener("change", () => uploadFiles(uploadInput.files));
+  if (supportsNdi) {
+    ndiRefreshButton.addEventListener("click", refreshNdiSources);
+    ndiCreateButton.addEventListener("click", createNdiCartridge);
+  }
 
   return {
     setAdminUi(isAdmin) {
@@ -870,8 +951,10 @@ const trilhasModule = createCartucheiraModule("trilhas");
 // Sprint Vídeos-Botoneira, revisão "abas dentro de cada card" (2026-12-19): banco único "videos"
 // (Sprint NDI/URL-Lauda parte 2, 2026-12-18) dividido em dois, mesma fábrica genérica — ver
 // comentário completo no index.html (nav-items "videos-vinhetas-view"/"videos-trilhas-view").
-const videosVinhetasModule = createCartucheiraModule("videos-vinhetas");
-const videosTrilhasModule = createCartucheiraModule("videos-trilhas");
+// Sprint NDI-Receptor (2026-12-20): só os bancos de Vídeo recebem supportsNdi: true — só eles têm os
+// elementos de UI de fonte NDI no index.html (Vinhetas/Trilhas de áudio não fazem sentido com NDI).
+const videosVinhetasModule = createCartucheiraModule("videos-vinhetas", { supportsNdi: true });
+const videosTrilhasModule = createCartucheiraModule("videos-trilhas", { supportsNdi: true });
 
 // Sprint 5 (2026-11-16) — login/sessão. showLoginSection/showAppContent controlam qual tela
 // aparece; checkAuthAndInit roda uma vez ao carregar a página E de novo depois de um login

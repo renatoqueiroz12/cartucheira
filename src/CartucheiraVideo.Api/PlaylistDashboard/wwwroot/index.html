@@ -484,6 +484,17 @@
             <input type="file" id="videos-vinhetas-upload-input" accept="video/*,image/*" multiple />
           </div>
           <p id="videos-vinhetas-upload-status" class="hint hidden"></p>
+          <!-- Sprint NDI-Receptor (2026-12-20): caminho alternativo ao upload acima — um cartucho
+               que, em vez de um arquivo, aponta pra uma fonte NDI ao vivo na rede. A lista só
+               preenche ao clicar em "Buscar fontes NDI" (nunca busca sozinha, pra não disparar uma
+               sondagem de rede a cada vez que esta tela abre). -->
+          <div class="field-row">
+            <label for="videos-vinhetas-ndi-source-select">Ou fonte NDI ao vivo</label>
+            <select id="videos-vinhetas-ndi-source-select"><option value="">(clique em "Buscar fontes NDI")</option></select>
+            <button type="button" id="videos-vinhetas-ndi-refresh-button">Buscar fontes NDI</button>
+            <button type="button" id="videos-vinhetas-ndi-create-button">Criar cartucho desta fonte</button>
+          </div>
+          <p id="videos-vinhetas-ndi-status" class="hint hidden"></p>
           <ul id="videos-vinhetas-cartridges-list" class="list laudas-list"></ul>
           <p class="hint">Arraste pelas setas (⠿) pra reordenar. Clique no nome pra renomear. A cor escolhida aqui é a mesma que aparece no app desktop (e vice-versa, se alguém mudar a cor por lá).</p>
         </section>
@@ -509,6 +520,14 @@
             <input type="file" id="videos-trilhas-upload-input" accept="video/*,image/*" multiple />
           </div>
           <p id="videos-trilhas-upload-status" class="hint hidden"></p>
+          <!-- Sprint NDI-Receptor (2026-12-20): ver comentário completo no bloco equivalente da seção "videos-vinhetas-cartridges-section" acima. -->
+          <div class="field-row">
+            <label for="videos-trilhas-ndi-source-select">Ou fonte NDI ao vivo</label>
+            <select id="videos-trilhas-ndi-source-select"><option value="">(clique em "Buscar fontes NDI")</option></select>
+            <button type="button" id="videos-trilhas-ndi-refresh-button">Buscar fontes NDI</button>
+            <button type="button" id="videos-trilhas-ndi-create-button">Criar cartucho desta fonte</button>
+          </div>
+          <p id="videos-trilhas-ndi-status" class="hint hidden"></p>
           <ul id="videos-trilhas-cartridges-list" class="list laudas-list"></ul>
           <p class="hint">Arraste pelas setas (⠿) pra reordenar. Clique no nome pra renomear. A cor escolhida aqui é a mesma que aparece no app desktop (e vice-versa, se alguém mudar a cor por lá).</p>
         </section>

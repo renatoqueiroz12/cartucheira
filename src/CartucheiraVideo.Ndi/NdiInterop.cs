@@ -203,19 +203,36 @@ internal struct NDIlib_source_t
 
 /// <summary>
 /// Sprint NDI-Receptor (2026-12-20, pedido do usuário: "listar fontes e poder selecionar e fazer o
-/// motor para que rode como um video") — formato de cor pedido na recepção. Valores calculados por
-/// FourCC ASCII (mesma técnica já usada pra <see cref="NDIlib_FourCC_video_type_e"/>), conferidos
-/// contra DUAS fontes de terceiros (mesma estratégia de verificação já usada em todo este arquivo,
-/// já que este sandbox não tem acesso aos headers oficiais): o crate público <c>ndi</c>
-/// (docs.rs/ndi, enum <c>NDIlib_recv_color_format_e</c>) e <c>teltek/gst-plugin-ndi</c>
-/// (ndisys.rs). <c>UYVY_BGRA</c> pede à SDK pra devolver UYVY (o mesmo formato que
-/// <see cref="NdiSender"/> já envia — zero conversão nova no caminho de reenvio/Telas) sempre que a
-/// fonte não tiver canal alfa, e cai pra BGRA só nos casos raros com alfa — <see cref="NdiReceiver"/>
-/// confere o <c>FourCC</c> devolvido em cada quadro e nunca assume UYVY cegamente.
+/// motor para que rode como um video") — formato de cor pedido na recepção.
+///
+/// <para>
+/// CORREÇÃO PÓS-ENTREGA (v1.0.126, 2026-12-20): a primeira entrega (v1.0.125) tinha
+/// <c>UYVY_BGRA = 0</c> — ERRADO. Valor real, confirmado contra o código-fonte de terceiros
+/// <c>teltek/gst-plugin-ndi</c> (arquivo <c>ndisys.rs</c>, que declara
+/// <c>pub const NDIlib_recv_color_format_BGRX_BGRA: ... = 0;</c> e
+/// <c>pub const NDIlib_recv_color_format_UYVY_BGRA: ... = 1;</c>): esta é uma lista sequencial de
+/// constantes (0, 1, 2, 3, ..., 100, 101), não valores calculados por FourCC como
+/// <see cref="NDIlib_FourCC_video_type_e"/> — <c>BGRX_BGRA</c> é o PRIMEIRO valor (0),
+/// <c>UYVY_BGRA</c> é o segundo (1). Com o valor errado (0), o receptor pedia pra SDK devolver
+/// BGRX/BGRA (não UYVY) mas todo o resto do caminho (<see cref="NdiReceiver"/> →
+/// <c>DeckViewModel.FeedExternalVideoFrame</c> → <c>ForwardFrameToScreens</c> →
+/// <c>UyvyBgraConverter.ConvertToBgra32</c>) continuava assumindo cegamente que o buffer recebido
+/// era UYVY e rodava a conversão YUV→RGB em cima de bytes que já eram BGRA — produzindo exatamente
+/// o sintoma relatado pelo usuário no primeiro teste real: "o vídeo ficou meio rosado". Reproduzido
+/// e corrigido no mesmo dia da primeira entrega, depois de confirmação com fonte de terceiros.
+/// </para>
+///
+/// <c>UYVY_BGRA</c> pede à SDK pra devolver UYVY (o mesmo formato que <see cref="NdiSender"/> já
+/// envia — zero conversão nova no caminho de reenvio/Telas) sempre que a fonte não tiver canal
+/// alfa, e cai pra BGRA só nos casos raros com alfa — <see cref="NdiReceiver"/> agora CONFERE o
+/// <c>FourCC</c> devolvido em cada quadro (adicionado na mesma correção) e descarta silenciosamente
+/// um quadro que não seja UYVY, em vez de assumir cegamente (a entrega anterior dizia fazer isso
+/// neste mesmo comentário, mas o código ainda não fazia — corrigido agora).
 /// </summary>
 internal enum NDIlib_recv_color_format_e
 {
-    NDIlib_recv_color_format_UYVY_BGRA = 0
+    NDIlib_recv_color_format_BGRX_BGRA = 0,
+    NDIlib_recv_color_format_UYVY_BGRA = 1
 }
 
 /// <summary>

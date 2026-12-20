@@ -1502,7 +1502,20 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
 
             Marshal.Copy(e.Data, _screenOutputUyvyBuffer, 0, byteCount);
 
-            _screenOutputBgraBuffer ??= new byte[BackgroundArtRenderer.FrameWidth * BackgroundArtRenderer.FrameHeight * 4];
+            // Correção pós-entrega (v1.0.126, 2026-12-20): este buffer era alocado UMA VEZ só, com
+            // tamanho fixo (BackgroundArtRenderer.FrameWidth/FrameHeight — a resolução padrão que o
+            // Engine sempre usa pra vídeo de arquivo). Uma fonte NDI recebida pode ter QUALQUER
+            // resolução nativa — se for maior que o padrão, ConvertToBgra32 escreveria além do fim
+            // deste buffer (estouro silencioso, capturado só pelo catch genérico lá embaixo, deixando
+            // a tela congelada sem nenhum quadro novo — um dos sintomas relatados no primeiro teste
+            // real). Agora redimensiona sob demanda, mesmo padrão já usado acima pra
+            // _screenOutputUyvyBuffer.
+            var bgraByteCount = width * height * 4;
+            if (_screenOutputBgraBuffer is null || _screenOutputBgraBuffer.Length < bgraByteCount)
+            {
+                _screenOutputBgraBuffer = new byte[bgraByteCount];
+            }
+
             UyvyBgraConverter.ConvertToBgra32(_screenOutputUyvyBuffer, width, height, stride, _screenOutputBgraBuffer);
 
             var bgra = _screenOutputBgraBuffer;
@@ -1511,6 +1524,19 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
                 try
                 {
                     WriteScreenOutputBitmap(bgra, width, height);
+                }
+                catch (Exception)
+                {
+                    // Correção pós-entrega (v1.0.126, 2026-12-20): WriteScreenOutputBitmap escreve
+                    // num WriteableBitmap de tamanho FIXO (BackgroundArtRenderer.FrameWidth/Height) —
+                    // se uma fonte NDI recebida tiver resolução nativa DIFERENTE desse padrão,
+                    // WritePixels lança (retângulo maior que o bitmap). Antes desta correção, isto
+                    // rodava dentro de um Dispatcher.BeginInvoke sem nenhum catch — uma exceção aqui
+                    // subiria direto pra UI thread, risco real de derrubar o programa inteiro (este
+                    // projeto já teve histórico de crashes assim em código de vídeo). Preferível
+                    // perder silenciosamente este quadro na tela (a saída NDI/vMix real, que não
+                    // depende deste WriteableBitmap, continua funcionando) do que arriscar o
+                    // programa inteiro.
                 }
                 finally
                 {

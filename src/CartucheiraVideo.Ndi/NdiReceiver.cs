@@ -134,6 +134,21 @@ public sealed class NdiReceiver : IDisposable
 
             try
             {
+                // Correção pós-entrega (v1.0.126, 2026-12-20): confere o FourCC de verdade antes de
+                // repassar o quadro — pedimos UYVY_BGRA (ver comentário completo em
+                // NDIlib_recv_color_format_e), que normalmente devolve UYVY, mas a própria SDK cai
+                // pra BGRA sozinha nos casos raros de fonte com canal alfa. Um quadro BGRA tratado
+                // como UYVY (conversão YUV→RGB em cima de bytes que já são RGB) produz uma imagem
+                // com tingimento de cor errado — exatamente o sintoma relatado pelo usuário no
+                // primeiro teste real ("vídeo meio rosado"), causado então pelo valor ERRADO do
+                // enum (corrigido junto nesta mesma versão) — este descarte aqui é uma segunda
+                // camada de defesa pros casos (raros) em que a SDK legitimamente devolve outro
+                // formato mesmo com o enum certo.
+                if (videoFrame.FourCC != NDIlib_FourCC_video_type_e.NDIlib_FourCC_video_type_UYVY)
+                {
+                    continue;
+                }
+
                 FrameReady?.Invoke(this, new NdiReceiverFrameReadyEventArgs(videoFrame.p_data, videoFrame.xres, videoFrame.yres, videoFrame.line_stride_in_bytes));
             }
             catch (Exception)
@@ -144,7 +159,9 @@ public sealed class NdiReceiver : IDisposable
             finally
             {
                 // OBRIGATÓRIO em todo quadro de vídeo devolvido por NDIlib_recv_capture_v2, mesmo
-                // quando o handler acima falhou — ver comentário completo em
+                // quando o handler acima falhou (inclusive quando descartado pelo "continue" do
+                // FourCC acima — o "continue" de dentro de um try com finally ainda executa o
+                // finally antes de voltar pro topo do laço) — ver comentário completo em
                 // NativeMethods.NDIlib_recv_free_video_v2.
                 NativeMethods.NDIlib_recv_free_video_v2(_instance, ref videoFrame);
             }

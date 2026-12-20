@@ -487,6 +487,25 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
         // da irmã; o Load/Play abaixo já vai substituir o conteúdo do canal de qualquer forma).
         SiblingBank?.NotifyChannelStopped();
 
+        // Correção pós-entrega (v1.0.126, 2026-12-20): trocar de cartucho precisa encerrar de vez o
+        // que estava tocando antes NESTE banco — não só avisar a aba irmã acima. Pra arquivo→arquivo
+        // isso já acontecia de graça (Load() troca a mídia do LibVLC sozinho, interrompendo o
+        // anterior) — mas qualquer combinação que envolva um cartucho de fonte NDI não tinha essa
+        // garantia: um NdiReceiver roda numa thread PRÓPRIA, totalmente fora do conhecimento do
+        // _engine/LibVLC, então Load() nunca o interrompe, e BeginExternalFeed() nunca para o
+        // _engine. Resultado relatado pelo usuário no primeiro teste real: trocar de arquivo pra uma
+        // fonte NDI (ou vice-versa) deixava as DUAS fontes alimentando o mesmo NDI-out/Telas ao
+        // mesmo tempo — "fica piscando, tipo querendo mostrar dois ao mesmo tempo" — porque os dois
+        // produtores de quadro (a thread de callback do LibVLC do arquivo anterior E a thread de
+        // captura do NdiReceiver anterior) escrevem nos MESMOS buffers compartilhados
+        // (DeckViewModel._screenOutputUyvyBuffer/_screenOutputBgraBuffer/_screenFrameInFlight) sem
+        // nenhuma coordenação entre si, o que também explica o travamento visual reportado.
+        if (_ndiReceiver is not null)
+        {
+            DisposeNdiReceiver();
+            _outputChannel.EndExternalFeed();
+        }
+
         // Sprint NDI-Receptor (2026-12-20): cartucho de fonte NDI ao vivo — motor de RECEPÇÃO
         // (NdiReceiver), nunca o carregamento normal via LibVLC (_outputChannel.Load exige um
         // caminho de arquivo de verdade; pad.FilePath aqui é só o NOME da fonte NDI). Loop também não
@@ -494,6 +513,15 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
         // neste ramo.
         if (pad.IsNdiSource)
         {
+            // Correção pós-entrega (v1.0.126, 2026-12-20): a mesma garantia, na direção oposta —
+            // se um ARQUIVO estava tocando antes (não uma fonte NDI, já tratado acima), ele precisa
+            // ser parado de vez aqui, senão o _engine original continua chamando OnEngineFrameReady
+            // sozinho em paralelo com o NdiReceiver novo (mesma colisão descrita acima).
+            if (_outputChannel.StopCommand.CanExecute(null))
+            {
+                _outputChannel.StopCommand.Execute(null);
+            }
+
             PlayNdiPad(pad);
             return;
         }
@@ -655,13 +683,33 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
         }
     }
 
-    /// <summary>Desliga o cartucho tocando agora (<see cref="VtButtonViewModel.IsPlaying"/> = falso, <see cref="NowPlaying"/> = nulo) — sem efeito se nada estiver tocando.</summary>
+    /// <summary>
+    /// Desliga o cartucho tocando agora (<see cref="VtButtonViewModel.IsPlaying"/> = falso,
+    /// <see cref="NowPlaying"/> = nulo) — sem efeito se nada estiver tocando.
+    ///
+    /// Correção pós-entrega (v1.0.126, 2026-12-20): passou a também descartar um
+    /// <see cref="_ndiReceiver"/> eventualmente ativo DESTE banco, mesmo quando chamado por
+    /// <see cref="NotifyChannelStopped"/> (nunca só por <see cref="Stop"/>, que já tratava isso
+    /// explicitamente antes). Faltava esta garantia no caminho de "a aba IRMÃ tomou o canal"
+    /// (<see cref="PlayPad"/> chama <c>SiblingBank?.NotifyChannelStopped()</c> ANTES de tomar o
+    /// canal pra si) — se ESTE banco tinha uma fonte NDI ao vivo tocando quando a aba irmã trocou de
+    /// cartucho, o <see cref="_ndiReceiver"/> daqui continuava rodando e alimentando o mesmo canal
+    /// compartilhado, brigando com o que a irmã acabou de carregar (mesmo sintoma relatado pelo
+    /// usuário — "fica piscando, querendo mostrar dois ao mesmo tempo" — só que entre as duas ABAS
+    /// de Vídeo em vez de dentro da mesma aba, que <see cref="PlayPad"/> já corrigia separadamente).
+    /// </summary>
     private void ClearNowPlaying()
     {
         var pad = NowPlaying;
         if (pad is null)
         {
             return;
+        }
+
+        if (_ndiReceiver is not null)
+        {
+            DisposeNdiReceiver();
+            _outputChannel.EndExternalFeed();
         }
 
         NowPlaying = null;

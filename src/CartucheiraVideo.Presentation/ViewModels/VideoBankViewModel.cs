@@ -1,5 +1,6 @@
 using System;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Windows;
@@ -8,6 +9,7 @@ using CartucheiraVideo.Core;
 using CartucheiraVideo.Infrastructure.Cartucheira;
 using CartucheiraVideo.Presentation.Mvvm;
 using CartucheiraVideo.Presentation.Views;
+using MediaPlayer = LibVLCSharp.Shared.MediaPlayer;
 
 namespace CartucheiraVideo.Presentation.ViewModels;
 
@@ -89,9 +91,41 @@ public sealed class VideoBankViewModel : ViewModelBase
         Programs.CollectionChanged += (_, _) => OnPropertyChanged(nameof(CountLabel));
         Buttons.CollectionChanged += (_, _) => OnPropertyChanged(nameof(CountLabel));
 
+        // Sprint Vídeos-Motor-Dedicado (2026-12-20): repassa os ticks de posição do motor
+        // compartilhado (Progress/CurrentTime/RemainingTime/DurationDisplay, já formatados e
+        // atualizados sozinhos pelo próprio DeckViewModel a cada quadro — ver
+        // DeckViewModel.OnEnginePositionChanged) pras propriedades equivalentes DESTE banco, única
+        // API pública consumida (mesma filosofia documentada na classe: só comandos/propriedades
+        // públicas do Deck, nunca o _engine por trás). Como os dois bancos (Vinhetas/Trilhas)
+        // compartilham o MESMO _outputChannel, o Progress/DurationDisplay abaixo (ver getters) só
+        // refletem valor de verdade enquanto HasNowPlaying for verdadeiro NESTE banco especificamente
+        // — o outro banco, nesse instante, já teve seu NowPlaying limpo via SiblingBank.
+        _outputChannel.PropertyChanged += OnOutputChannelPropertyChanged;
+
         RenameCommand = new RelayCommand(_ => Rename());
         ReloadCommand = new RelayCommand(_ => Reload());
         BackCommand = new RelayCommand(_ => Back());
+    }
+
+    private void OnOutputChannelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        // Sprint Vídeos-Motor-Dedicado (2026-12-20): só interessa reagir enquanto ESTE banco é quem
+        // tem algo tocando no canal compartilhado — quando não é (HasNowPlaying falso aqui), os
+        // getters abaixo já devolvem o valor "parado" fixo (0/"00:00") independente do que o motor
+        // estiver reportando pro OUTRO banco. Notificar sempre (em vez de só quando HasNowPlaying for
+        // verdadeiro) é barato — só mais um OnPropertyChanged — e evita qualquer condição de corrida
+        // sutil entre a troca de NowPlaying e o primeiro tick seguinte.
+        switch (e.PropertyName)
+        {
+            case nameof(DeckViewModel.Progress):
+                OnPropertyChanged(nameof(Progress));
+                break;
+            case nameof(DeckViewModel.CurrentTime):
+            case nameof(DeckViewModel.RemainingTime):
+            case nameof(DeckViewModel.DurationDisplay):
+                OnPropertyChanged(nameof(DurationDisplay));
+                break;
+        }
     }
 
     public string Name
@@ -170,9 +204,55 @@ public sealed class VideoBankViewModel : ViewModelBase
             if (SetProperty(ref _nowPlaying, value))
             {
                 OnPropertyChanged(nameof(HasNowPlaying));
+                // Sprint Vídeos-Motor-Dedicado (2026-12-20): os três dependem só de HasNowPlaying ter
+                // mudado (ver getters) — precisam ser notificados aqui também, não só em
+                // OnOutputChannelPropertyChanged, pro instante exato da troca (ex.: a aba irmã ganhando
+                // o canal, NowPlaying virando nulo aqui) já refletir na UI sem esperar o próximo tick
+                // de posição do motor.
+                OnPropertyChanged(nameof(Progress));
+                OnPropertyChanged(nameof(DurationDisplay));
+                OnPropertyChanged(nameof(ActiveVideoPlayer));
             }
         }
     }
+
+    /// <summary>
+    /// Progresso de 0 a 100 do que está tocando AGORA no canal compartilhado — espelha
+    /// <see cref="DeckViewModel.Progress"/> do motor de saída (<see cref="_outputChannel"/>), mas só
+    /// enquanto <see cref="HasNowPlaying"/> for verdadeiro NESTE banco; caso contrário, 0 fixo (o
+    /// motor pode estar tocando algo da aba IRMÃ nesse instante — não é problema deste banco mostrar
+    /// esse progresso). Sprint Vídeos-Motor-Dedicado (2026-12-20): antes a barra de execução da aba
+    /// "Vídeo" ficava presa em 0% pra sempre — <see cref="VideoBankViewModel"/> nunca tinha chamado
+    /// <see cref="VtButtonViewModel.UpdateElapsed"/> no cartucho tocando (diferente de
+    /// <see cref="AudioBankViewModel"/>, que atualiza o cartucho a cada tick do próprio motor de
+    /// áudio) — em vez de replicar esse mecanismo pad-a-pad, o banco passou a expor o progresso do
+    /// MOTOR direto (mais simples, e o motor já fornece tudo formatado/calculado).
+    /// </summary>
+    public double Progress => HasNowPlaying ? _outputChannel.Progress : 0;
+
+    /// <summary>
+    /// Mesma lógica de <see cref="Progress"/>, mas pra contagem regressiva formatada ("mm:ss") —
+    /// espelha <see cref="DeckViewModel.DurationDisplay"/> enquanto <see cref="HasNowPlaying"/> for
+    /// verdadeiro neste banco; "00:00" fixo caso contrário (mesmo valor "parado" que a tela já
+    /// mostrava antes desta sprint).
+    /// </summary>
+    public string DurationDisplay => HasNowPlaying ? _outputChannel.DurationDisplay : "00:00";
+
+    /// <summary>
+    /// Sprint Vídeos-Motor-Dedicado (2026-12-20): <see cref="MediaPlayer"/> de verdade do motor de
+    /// saída (<see cref="DeckViewModel.VideoPlayer"/>) só enquanto <see cref="HasNowPlaying"/> for
+    /// verdadeiro NESTE banco — nulo caso contrário. Consumido por um <c>VideoView</c> do
+    /// LibVLCSharp.WPF na aba "Vídeo" de cada card (MainWindow.xaml), pra mostrar uma miniatura ao
+    /// vivo do que está tocando. Devolver nulo (em vez do MediaPlayer sempre, incondicionalmente) é o
+    /// que garante que os DOIS VideoView desta tela (um no card de Vinhetas, outro no de Trilhas —
+    /// ambos compartilham o MESMO <see cref="_outputChannel"/>, "um canal só") nunca fiquem os dois
+    /// ligados ao mesmo MediaPlayer ao mesmo tempo, o que geraria disputa pelo Hwnd de renderização
+    /// entre eles. Efeito colateral também corrigido por isto: sem NENHUM VideoView ligado, o LibVLC
+    /// abria sua própria janela nativa pra desenhar o vídeo (comportamento padrão dele quando o
+    /// MediaPlayer não tem nenhuma "casa" pra renderizar) — reportado pelo usuário como "abre uma
+    /// janela grande do VLC".
+    /// </summary>
+    public MediaPlayer? ActiveVideoPlayer => HasNowPlaying ? _outputChannel.VideoPlayer : null;
 
     /// <summary>Verdadeiro quando algo está tocando neste banco — controla a visibilidade da barra de execução do topo.</summary>
     public bool HasNowPlaying => NowPlaying is not null;
@@ -301,9 +381,15 @@ public sealed class VideoBankViewModel : ViewModelBase
     /// Mesmo papel de <see cref="AudioBankViewModel.LoadCartridgesFromDashboard"/> — ordem/título/cor
     /// vêm do <c>cartuchos.json</c> (<see cref="CartucheiraFileStore.ListCartridges"/>, já ordenado).
     /// Diferente daquele método: <see cref="MediaType.Video"/> em vez de <see cref="MediaType.Audio"/>,
-    /// e SEM override de loop por <c>CartridgeOverride</c> legado (não existe Ctrl+clique de
-    /// cor/loop pra cartuchos de Vídeos nesta sprint — <see cref="VtButtonViewModel"/> recebe
-    /// callbacks vazios pros parâmetros de override/seleção, que este banco nunca usa).
+    /// e SEM override de loop por <c>CartridgeOverride</c> legado persistido em disco (não existe
+    /// cadastro de loop por cartucho de Vídeo na dashboard nesta sprint — <see cref="VtButtonViewModel.IsLoopEnabled"/>
+    /// aqui é só em memória, reseta a cada recarregar/reiniciar). Sprint Vídeos-Motor-Dedicado
+    /// (2026-12-20): o Ctrl+clique direito → Loop do menu de contexto (compartilhado com
+    /// Vinhetas/Trilhas, mesmo <see cref="Theme.PadButton"/>) JÁ FUNCIONAVA pra marcar/desmarcar o
+    /// selo visualmente — o que faltava era <see cref="OnPadOverrideChanged"/> (antes um no-op) de
+    /// verdade repassar esse estado pro motor de saída via <see cref="SyncLoopState"/>, pedido
+    /// explícito do usuário ("ter tb as funções de loop igual a cartucheira de áudio"). Seleção
+    /// (onSelectionToggle) continua não utilizada por este banco (vazia de propósito).
     /// </summary>
     private void LoadCartridgesFromDashboard(string programId, string programFolderPath)
     {
@@ -344,7 +430,7 @@ public sealed class VideoBankViewModel : ViewModelBase
                 DashboardCartridgeId = cartridge.Id
             };
 
-            var padViewModel = new VtButtonViewModel(number, pad, PlayPad, onOverrideChanged: _ => { }, onSelectionToggle: _ => { });
+            var padViewModel = new VtButtonViewModel(number, pad, PlayPad, onOverrideChanged: OnPadOverrideChanged, onSelectionToggle: _ => { });
             Buttons.Add(padViewModel);
             number++;
         }
@@ -387,6 +473,7 @@ public sealed class VideoBankViewModel : ViewModelBase
         SiblingBank?.NotifyChannelStopped();
 
         _outputChannel.Load(pad.FilePath);
+        SyncLoopState(pad);
 
         if (!_outputChannel.PlayCommand.CanExecute(null))
         {
@@ -415,6 +502,42 @@ public sealed class VideoBankViewModel : ViewModelBase
         }
 
         ClearNowPlaying();
+    }
+
+    /// <summary>
+    /// Sprint Vídeos-Motor-Dedicado (2026-12-20): chamado pelo <see cref="VtButtonViewModel.ToggleLoopCommand"/>
+    /// (Ctrl+clique direito → Loop no cartucho, menu de contexto compartilhado com Vinhetas/Trilhas)
+    /// — se o cartucho que mudou é o que está tocando AGORA neste banco, aplica a mudança no motor de
+    /// saída na hora (sem esperar o próximo Play). Se for outro cartucho (loop marcado/desmarcado
+    /// antes de tocar), <see cref="PlayPad"/> já sincroniza no próximo Play via <see cref="SyncLoopState"/>
+    /// — nada a fazer aqui além de deixar o estado marcado no próprio <paramref name="pad"/> (já feito
+    /// por <see cref="VtButtonViewModel.ToggleLoopCommand"/> antes de chamar este callback).
+    /// </summary>
+    private void OnPadOverrideChanged(VtButtonViewModel pad)
+    {
+        if (ReferenceEquals(NowPlaying, pad))
+        {
+            SyncLoopState(pad);
+        }
+    }
+
+    /// <summary>
+    /// Espelha <see cref="VtButtonViewModel.IsLoopEnabled"/> do cartucho pro motor de saída
+    /// compartilhado (<see cref="DeckViewModel.LoopEnabled"/>), chamando só a API pública dele
+    /// (<see cref="DeckViewModel.ToggleLoopCommand"/>, checando <c>CanExecute</c> antes — mesma
+    /// filosofia documentada na classe) — um Deck não tem um setter direto de loop, só um toggle, daí
+    /// só mexer quando os dois valores DIVERGEM (nunca um toggle redundante). <see cref="DeckViewModel.ToggleLoopCommand"/>
+    /// exige <c>HasVideo</c> verdadeiro (só habilita depois de um <see cref="DeckViewModel.Load"/>
+    /// bem-sucedido) — chamado logo depois do <c>Load</c> em <see cref="PlayPad"/>, então já deve
+    /// estar habilitado ali; se não estiver (arquivo recusado), simplesmente não há nada pra
+    /// sincronizar mesmo (o Play seguinte também vai falhar).
+    /// </summary>
+    private void SyncLoopState(VtButtonViewModel pad)
+    {
+        if (_outputChannel.LoopEnabled != pad.IsLoopEnabled && _outputChannel.ToggleLoopCommand.CanExecute(null))
+        {
+            _outputChannel.ToggleLoopCommand.Execute(null);
+        }
     }
 
     /// <summary>Desliga o cartucho tocando agora (<see cref="VtButtonViewModel.IsPlaying"/> = falso, <see cref="NowPlaying"/> = nulo) — sem efeito se nada estiver tocando.</summary>

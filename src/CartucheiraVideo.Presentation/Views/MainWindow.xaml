@@ -619,36 +619,66 @@
                             <Border Background="{DynamicResource Brush.Bg4}" CornerRadius="6" Padding="10,8" Margin="0,0,0,8">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                        <TextBlock FontSize="{StaticResource FontSize.SmallMain}" FontWeight="Bold" TextTrimming="CharacterEllipsis">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Text" Value="{Binding NowPlaying.Name}" />
-                                                    <Setter Property="Foreground" Value="{DynamicResource Brush.TextHi}" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding HasNowPlaying}" Value="False">
-                                                            <Setter Property="Text" Value="Nada tocando" />
-                                                            <Setter Property="Foreground" Value="{DynamicResource Brush.TextFaint}" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                        <ProgressBar Value="{Binding NowPlaying.Progress, Mode=OneWay}" Minimum="0" Maximum="100"
+                                    <!--
+                                        Sprint Vídeos-Motor-Dedicado (2026-12-20): miniatura ao vivo do que está
+                                        tocando neste canal — mesmo VideoView do LibVLCSharp.WPF já usado pelos
+                                        cards de Deck 1/Deck 2, ligado agora a VideoBankViewModel.ActiveVideoPlayer
+                                        em vez de DeckViewModel.VideoPlayer direto. ActiveVideoPlayer só devolve o
+                                        MediaPlayer de verdade quando HasNowPlaying é verdadeiro NESTE banco (nulo
+                                        caso contrário) — como as abas "Vídeo" de Vinhetas e Trilhas compartilham o
+                                        MESMO canal de saída ("um canal só"), isso garante que os dois VideoView
+                                        desta tela (um por card) nunca ficam ligados ao mesmo MediaPlayer ao mesmo
+                                        tempo, o que causaria disputa pelo Hwnd de renderização entre os dois.
+                                        Resolve também o efeito colateral reportado pelo usuário de o LibVLC abrir
+                                        sua própria janela grande de vídeo ao tocar um cartucho de Vídeos: sem
+                                        NENHUM VideoView ligado ao MediaPlayer, o LibVLC cai no comportamento
+                                        padrão dele de abrir uma janela nativa própria pra ter onde desenhar —
+                                        agora sempre existe uma janela "dona" (este VideoView) pra ele desenhar
+                                        dentro enquanto este banco está com algo tocando.
+                                    -->
+                                    <Border Grid.Column="0" Width="56" Height="34" Background="{DynamicResource Brush.Bg0}" CornerRadius="4"
+                                            Margin="0,0,10,0" ClipToBounds="True" VerticalAlignment="Center">
+                                        <vlc:VideoView MediaPlayer="{Binding ActiveVideoPlayer}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal">
+                                            <!-- Sprint Vídeos-Motor-Dedicado (2026-12-20): indicação "NO AR" pedida pelo usuário — mesma cor (Brush.OnAir) do selo ON AIR do Deck, mesmo critério (HasNowPlaying) já usado pelo resto desta barra. -->
+                                            <Border Background="{DynamicResource Brush.OnAir}" CornerRadius="3" Padding="6,2" Margin="0,0,6,0"
+                                                    Visibility="{Binding HasNowPlaying, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock Text="NO AR" FontSize="{StaticResource FontSize.MicroMain}" FontWeight="Bold" Foreground="{DynamicResource Brush.TextHi}" />
+                                            </Border>
+                                            <TextBlock FontSize="{StaticResource FontSize.SmallMain}" FontWeight="Bold" TextTrimming="CharacterEllipsis">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Text" Value="{Binding NowPlaying.Name}" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource Brush.TextHi}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding HasNowPlaying}" Value="False">
+                                                                <Setter Property="Text" Value="Nada tocando" />
+                                                                <Setter Property="Foreground" Value="{DynamicResource Brush.TextFaint}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </StackPanel>
+                                        <!-- Sprint Vídeos-Motor-Dedicado (2026-12-20): antes fixo em NowPlaying.Progress (pad nunca atualizado, sempre 0) — agora Progress do PRÓPRIO banco, espelhado ao vivo do motor de saída (VideosChannel) a cada tick de posição, só enquanto HasNowPlaying for verdadeiro aqui. -->
+                                        <ProgressBar Value="{Binding Progress, Mode=OneWay}" Minimum="0" Maximum="100"
                                                      Height="6" Margin="0,4,0,0" Foreground="{DynamicResource Brush.OnAir}" />
                                     </StackPanel>
-                                    <Border Grid.Column="1" Background="{DynamicResource Brush.Bg0}" CornerRadius="4" Padding="10,4" Margin="10,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock FontSize="{StaticResource FontSize.MainSectionLabel}" FontWeight="Black" FontFamily="Consolas" HorizontalAlignment="Center">
+                                    <Border Grid.Column="2" Background="{DynamicResource Brush.Bg0}" CornerRadius="4" Padding="10,4" Margin="10,0,0,0" VerticalAlignment="Center">
+                                        <!-- Sprint Vídeos-Motor-Dedicado (2026-12-20): idem acima — DurationDisplay do banco (contagem regressiva ao vivo do motor) em vez de NowPlaying.DurationDisplay (pad nunca atualizado, sempre zerado). -->
+                                        <TextBlock Text="{Binding DurationDisplay}" FontSize="{StaticResource FontSize.MainSectionLabel}" FontWeight="Black" FontFamily="Consolas"
+                                                   HorizontalAlignment="Center">
                                             <TextBlock.Style>
                                                 <Style TargetType="TextBlock">
-                                                    <Setter Property="Text" Value="{Binding NowPlaying.DurationDisplay}" />
                                                     <Setter Property="Foreground" Value="{DynamicResource Brush.TextHi}" />
                                                     <Style.Triggers>
                                                         <DataTrigger Binding="{Binding HasNowPlaying}" Value="False">
-                                                            <Setter Property="Text" Value="00:00" />
                                                             <Setter Property="Foreground" Value="{DynamicResource Brush.TextFaint}" />
                                                         </DataTrigger>
                                                     </Style.Triggers>
@@ -914,36 +944,66 @@
                             <Border Background="{DynamicResource Brush.Bg4}" CornerRadius="6" Padding="10,8" Margin="0,0,0,8">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                        <TextBlock FontSize="{StaticResource FontSize.SmallMain}" FontWeight="Bold" TextTrimming="CharacterEllipsis">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Text" Value="{Binding NowPlaying.Name}" />
-                                                    <Setter Property="Foreground" Value="{DynamicResource Brush.TextHi}" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding HasNowPlaying}" Value="False">
-                                                            <Setter Property="Text" Value="Nada tocando" />
-                                                            <Setter Property="Foreground" Value="{DynamicResource Brush.TextFaint}" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                        <ProgressBar Value="{Binding NowPlaying.Progress, Mode=OneWay}" Minimum="0" Maximum="100"
+                                    <!--
+                                        Sprint Vídeos-Motor-Dedicado (2026-12-20): miniatura ao vivo do que está
+                                        tocando neste canal — mesmo VideoView do LibVLCSharp.WPF já usado pelos
+                                        cards de Deck 1/Deck 2, ligado agora a VideoBankViewModel.ActiveVideoPlayer
+                                        em vez de DeckViewModel.VideoPlayer direto. ActiveVideoPlayer só devolve o
+                                        MediaPlayer de verdade quando HasNowPlaying é verdadeiro NESTE banco (nulo
+                                        caso contrário) — como as abas "Vídeo" de Vinhetas e Trilhas compartilham o
+                                        MESMO canal de saída ("um canal só"), isso garante que os dois VideoView
+                                        desta tela (um por card) nunca ficam ligados ao mesmo MediaPlayer ao mesmo
+                                        tempo, o que causaria disputa pelo Hwnd de renderização entre os dois.
+                                        Resolve também o efeito colateral reportado pelo usuário de o LibVLC abrir
+                                        sua própria janela grande de vídeo ao tocar um cartucho de Vídeos: sem
+                                        NENHUM VideoView ligado ao MediaPlayer, o LibVLC cai no comportamento
+                                        padrão dele de abrir uma janela nativa própria pra ter onde desenhar —
+                                        agora sempre existe uma janela "dona" (este VideoView) pra ele desenhar
+                                        dentro enquanto este banco está com algo tocando.
+                                    -->
+                                    <Border Grid.Column="0" Width="56" Height="34" Background="{DynamicResource Brush.Bg0}" CornerRadius="4"
+                                            Margin="0,0,10,0" ClipToBounds="True" VerticalAlignment="Center">
+                                        <vlc:VideoView MediaPlayer="{Binding ActiveVideoPlayer}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal">
+                                            <!-- Sprint Vídeos-Motor-Dedicado (2026-12-20): indicação "NO AR" pedida pelo usuário — mesma cor (Brush.OnAir) do selo ON AIR do Deck, mesmo critério (HasNowPlaying) já usado pelo resto desta barra. -->
+                                            <Border Background="{DynamicResource Brush.OnAir}" CornerRadius="3" Padding="6,2" Margin="0,0,6,0"
+                                                    Visibility="{Binding HasNowPlaying, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock Text="NO AR" FontSize="{StaticResource FontSize.MicroMain}" FontWeight="Bold" Foreground="{DynamicResource Brush.TextHi}" />
+                                            </Border>
+                                            <TextBlock FontSize="{StaticResource FontSize.SmallMain}" FontWeight="Bold" TextTrimming="CharacterEllipsis">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Text" Value="{Binding NowPlaying.Name}" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource Brush.TextHi}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding HasNowPlaying}" Value="False">
+                                                                <Setter Property="Text" Value="Nada tocando" />
+                                                                <Setter Property="Foreground" Value="{DynamicResource Brush.TextFaint}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </StackPanel>
+                                        <!-- Sprint Vídeos-Motor-Dedicado (2026-12-20): antes fixo em NowPlaying.Progress (pad nunca atualizado, sempre 0) — agora Progress do PRÓPRIO banco, espelhado ao vivo do motor de saída (VideosChannel) a cada tick de posição, só enquanto HasNowPlaying for verdadeiro aqui. -->
+                                        <ProgressBar Value="{Binding Progress, Mode=OneWay}" Minimum="0" Maximum="100"
                                                      Height="6" Margin="0,4,0,0" Foreground="{DynamicResource Brush.OnAir}" />
                                     </StackPanel>
-                                    <Border Grid.Column="1" Background="{DynamicResource Brush.Bg0}" CornerRadius="4" Padding="10,4" Margin="10,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock FontSize="{StaticResource FontSize.MainSectionLabel}" FontWeight="Black" FontFamily="Consolas" HorizontalAlignment="Center">
+                                    <Border Grid.Column="2" Background="{DynamicResource Brush.Bg0}" CornerRadius="4" Padding="10,4" Margin="10,0,0,0" VerticalAlignment="Center">
+                                        <!-- Sprint Vídeos-Motor-Dedicado (2026-12-20): idem acima — DurationDisplay do banco (contagem regressiva ao vivo do motor) em vez de NowPlaying.DurationDisplay (pad nunca atualizado, sempre zerado). -->
+                                        <TextBlock Text="{Binding DurationDisplay}" FontSize="{StaticResource FontSize.MainSectionLabel}" FontWeight="Black" FontFamily="Consolas"
+                                                   HorizontalAlignment="Center">
                                             <TextBlock.Style>
                                                 <Style TargetType="TextBlock">
-                                                    <Setter Property="Text" Value="{Binding NowPlaying.DurationDisplay}" />
                                                     <Setter Property="Foreground" Value="{DynamicResource Brush.TextHi}" />
                                                     <Style.Triggers>
                                                         <DataTrigger Binding="{Binding HasNowPlaying}" Value="False">
-                                                            <Setter Property="Text" Value="00:00" />
                                                             <Setter Property="Foreground" Value="{DynamicResource Brush.TextFaint}" />
                                                         </DataTrigger>
                                                     </Style.Triggers>

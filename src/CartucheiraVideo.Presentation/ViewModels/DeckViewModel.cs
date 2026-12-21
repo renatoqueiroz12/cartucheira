@@ -316,6 +316,29 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
     private bool _disposed;
 
     /// <summary>
+    /// Correção pós-entrega (v1.0.129, 2026-12-21): usuário reportou que, ao clicar pra tocar um
+    /// vídeo, a arte de fundo (imagem padrão) aparece por um instante ANTES do vídeo de verdade —
+    /// "ele tenta mostrar a imagem de fundo antes e depois ir para vídeo". Causa raiz: <see cref="Load"/>
+    /// sempre chama <see cref="ResetToCue"/> primeiro (necessário — <see cref="Load"/> também é usado
+    /// sozinho, sem Play imediato, pelo carregamento automático do Modo Automático da Playlist, onde
+    /// SE QUER mostrar a arte de fundo até o operador apertar Play manualmente), o que liga a arte de
+    /// fundo de verdade (escreve nas Telas, religa o timer de reenvio NDI) — só pra ela ser desligada
+    /// de novo um instante depois, quando o evento REAL de "tocando" do LibVLC chega (assíncrono, nunca
+    /// instantâneo — ver <see cref="OnEngineStateChanged"/>). Esse instante entre os dois é visível
+    /// como um "flash" da arte de fundo antes do vídeo aparecer.
+    ///
+    /// Esta flag deixa <see cref="VideoBankViewModel.PlayPad"/> (o ÚNICO chamador que sempre faz
+    /// Load+Play juntos, no mesmo clique, nunca um sem o outro) avisar, só UMA vez, que o próximo
+    /// <see cref="ResetToCue"/> não deve mexer na arte de fundo — porque um Play de verdade já vem a
+    /// seguir, na mesma chamada. Nunca usada pelo carregamento do Modo Automático (que nunca chama
+    /// <see cref="SuppressNextIdleBackgroundArtRefresh"/>) — esse caminho continua mostrando a arte de
+    /// fundo normalmente entre o carregar e o Play manual, sem nenhuma mudança de comportamento.
+    /// Consumida (volta a falso) na primeira vez que <see cref="UpdateBackgroundArtIdleSender"/> rodar
+    /// depois de ligada — nunca fica "presa" ligada por engano.
+    /// </summary>
+    private bool _suppressNextIdleBackgroundArtRefresh;
+
+    /// <summary>
     /// Sprint Preview-Isolado (2026-08-15): verdadeiro enquanto a reprodução em andamento foi
     /// iniciada por <see cref="Preview"/> (não por <see cref="Play"/>) — usado por
     /// <see cref="Stop"/>/<see cref="Clear"/>/<see cref="OnEngineMediaEnded"/> pra saber se devem
@@ -1929,6 +1952,16 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
     /// </summary>
     private void UpdateBackgroundArtIdleSender()
     {
+        // Correção pós-entrega (v1.0.129, 2026-12-21): ver comentário completo de
+        // _suppressNextIdleBackgroundArtRefresh — consome a flag (volta a falso) e sai sem mexer em
+        // nada, deixando a arte de fundo exatamente como estava (tipicamente desligada, vindo de um
+        // Play anterior) até o próximo Play de verdade decidir o estado final.
+        if (_suppressNextIdleBackgroundArtRefresh)
+        {
+            _suppressNextIdleBackgroundArtRefresh = false;
+            return;
+        }
+
         var hasAnyBackgroundArtDestination = _ndiSender is not null || (DomainDeck.SendToScreens && _screenOutputWindows.Count > 0);
         var shouldSend = hasAnyBackgroundArtDestination && DomainDeck.UseBackgroundArt && IsBackgroundArtIdleState(State);
 
@@ -2084,6 +2117,16 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
     /// só vê o quadro novo a partir do próximo tick do timer, no máximo 200ms depois).
     /// </summary>
     public void RefreshBackgroundArt() => UpdateBackgroundArtIdleSender();
+
+    /// <summary>
+    /// Correção pós-entrega (v1.0.129, 2026-12-21): ver comentário completo de
+    /// <see cref="_suppressNextIdleBackgroundArtRefresh"/> pro diagnóstico/motivo inteiro. Chamado por
+    /// <see cref="VideoBankViewModel.PlayPad"/> imediatamente ANTES de <see cref="Load"/>, só quando um
+    /// Play de verdade vem logo em seguida na MESMA chamada — nunca pelo carregamento do Modo
+    /// Automático (que não chama isto, e por isso continua mostrando a arte de fundo normalmente entre
+    /// carregar e o Play manual).
+    /// </summary>
+    public void SuppressNextIdleBackgroundArtRefresh() => _suppressNextIdleBackgroundArtRefresh = true;
 
     /// <summary>
     /// Sprint Telas-Saida-Direta (2026-11-10): abre/fecha as <see cref="ScreenOutputWindow"/> deste

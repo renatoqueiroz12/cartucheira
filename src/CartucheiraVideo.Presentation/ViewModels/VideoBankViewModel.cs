@@ -526,11 +526,23 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
             return;
         }
 
+        // Correção pós-entrega (v1.0.129, 2026-12-21): usuário reportou a arte de fundo "piscando"
+        // antes do vídeo aparecer — Load() sempre reseta pro estado Cue primeiro (liga a arte de
+        // fundo), que só é desligada de novo um instante depois, quando o Play abaixo realmente
+        // começa a tocar (evento assíncrono do LibVLC). Como aqui Load+Play SEMPRE andam juntos, no
+        // mesmo clique, avisa o Deck pra pular essa religada momentânea da arte de fundo — ver
+        // comentário completo em DeckViewModel.SuppressNextIdleBackgroundArtRefresh.
+        _outputChannel.SuppressNextIdleBackgroundArtRefresh();
         _outputChannel.Load(pad.FilePath);
         SyncLoopState(pad);
 
         if (!_outputChannel.PlayCommand.CanExecute(null))
         {
+            // A supressão acima só teria efeito nenhum visível se o Play abaixo realmente acontecesse
+            // — como ele NÃO vai acontecer neste ramo (arquivo recusado/corrompido), a arte de fundo
+            // precisa ser reavaliada explicitamente aqui, senão este Deck ficaria "preso" em Cue sem
+            // nenhuma arte de fundo aparecendo (a supressão já foi consumida, nada mais vai religá-la).
+            _outputChannel.RefreshBackgroundArt();
             _onStatus($"\"{pad.Name}\" não pôde ser carregado no canal de Vídeos ({Name}).");
             return;
         }

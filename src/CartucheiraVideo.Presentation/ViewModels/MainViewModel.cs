@@ -3,6 +3,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
 using CartucheiraVideo.Api;
@@ -449,6 +450,25 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// </summary>
     public void InitializeAfterMainWindowShown()
     {
+        // Correção pós-entrega (v1.0.129, 2026-12-21): usuário reportou uma "pensada" de 1-2s na
+        // PRIMEIRA vez que conecta numa fonte NDI, e sugeriu exatamente esta correção — validar/
+        // aquecer o NDI assim que o programa abre, bem antes de qualquer clique num cartucho NDI.
+        // Causa provável: conectar por nome (Ndi.NdiReceiver, construtor) depende do subsistema de
+        // descoberta/mDNS interno da própria SDK, que só é inicializado (custo pago uma única vez por
+        // processo) na primeira chamada que precisa dele — sem nenhuma chamada anterior nesta sessão,
+        // essa inicialização acontece bem na hora do primeiro clique, travando a UI thread por 1-2s
+        // (NdiReceiver.CaptureLoop roda em thread própria, mas o CONSTRUTOR — NDIlib_recv_create_v3 —
+        // é chamado síncrono, na UI thread, por VideoBankViewModel.PlayNdiPad).
+        //
+        // NdiFinder.FindSources (já existente, usado hoje só pelo SystemHost/dashboard — ver
+        // NdiFinder.cs) provoca a MESMA inicialização de descoberta da SDK, só que de um jeito já
+        // testado/seguro (API de um método só, nunca lança, sempre destrói o que cria). Chamado aqui
+        // em BACKGROUND (Task.Run, nunca a UI thread — FindSources espera até 2000ms de propósito) e o
+        // resultado é descartado: não precisamos da lista de fontes agora, só "acordar" a SDK cedo.
+        // Puramente aditivo — se esta hipótese estiver errada, o pior caso é uma chamada de rede extra
+        // e inofensiva no início do programa, nunca piora nada.
+        _ = Task.Run(() => NdiFinder.FindSources());
+
         DeckA.RefreshScreenOutputs();
         DeckB.RefreshScreenOutputs();
 
@@ -507,7 +527,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// arquitetura/versao-atual.md (doc do projeto) pro numero mais recente entregue, fonte de
     /// verdade entre sessoes.
     /// </summary>
-    public string VersionLabel => "v1.0.128";
+    public string VersionLabel => "v1.0.129";
 
     public DeckViewModel DeckA { get; }
 

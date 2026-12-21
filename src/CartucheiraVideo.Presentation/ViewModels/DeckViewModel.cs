@@ -183,8 +183,38 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
     /// </summary>
     private WriteableBitmap? _screenOutputBitmap;
 
-    /// <summary>Buffer BGRA32 reaproveitado a cada quadro por <see cref="UyvyBgraConverter.ConvertToBgra32"/>, pra não alocar nada por quadro no caminho quente de <see cref="OnEngineFrameReady"/>.</summary>
+    /// <summary>
+    /// Correção pós-entrega (v1.0.127, 2026-12-21): buffer BGRA32 final, reaproveitado a cada quadro
+    /// — compartilhado por <see cref="ForwardFrameToScreens"/> (vídeo real/NDI) e
+    /// <see cref="WriteBackgroundArtFrameToScreens"/> (arte de fundo ociosa). SEMPRE alocado com o
+    /// tamanho FIXO do canvas (<see cref="BackgroundArtRenderer.FrameWidth"/> x
+    /// <see cref="BackgroundArtRenderer.FrameHeight"/> x 4), o MESMO tamanho de
+    /// <see cref="_screenOutputBitmap"/> — nunca redimensionado pra um tamanho diferente. A v1.0.126
+    /// tinha redimensionado este buffer sob demanda pro tamanho NATIVO de cada quadro recebido (pra
+    /// evitar estouro quando uma fonte NDI tem resolução diferente do canvas padrão) — mas como o
+    /// campo é compartilhado, uma fonte NDI menor que o canvas deixava este buffer PEQUENO DEMAIS pra
+    /// <see cref="WriteBackgroundArtFrameToScreens"/> (que sempre converte no tamanho fixo), quebrando
+    /// a arte de fundo (regressão real, relatada pelo usuário logo após o teste do v1.0.126: "a
+    /// imagem padrão ... agora não está funcionando"). Corrigido: este buffer volta a ser SEMPRE do
+    /// tamanho fixo do canvas; um quadro de origem com resolução DIFERENTE (só pode acontecer com uma
+    /// fonte NDI recebida — vídeo de arquivo e arte de fundo sempre usam o tamanho fixo) é convertido
+    /// primeiro em <see cref="_screenOutputBgraNativeBuffer"/> (tamanho nativo) e então reamostrado
+    /// pra este buffer via <see cref="ResizeBgra32NearestNeighbor"/>, garantindo que o canvas inteiro
+    /// seja sempre reescrito por completo (elimina também o outro sintoma relatado, pixels antigos
+    /// "piscando" nas bordas não cobertas por um quadro NDI menor que o canvas).
+    /// </summary>
     private byte[]? _screenOutputBgraBuffer;
+
+    /// <summary>
+    /// Correção pós-entrega (v1.0.127, 2026-12-21): buffer BGRA32 de ESCALA NATIVA — só usado como
+    /// etapa intermediária em <see cref="ForwardFrameToScreens"/> quando o quadro recebido (só
+    /// acontece com uma fonte NDI recebida) tem resolução DIFERENTE do canvas fixo
+    /// (<see cref="BackgroundArtRenderer.FrameWidth"/> x <see cref="BackgroundArtRenderer.FrameHeight"/>).
+    /// Redimensionado sob demanda pro tamanho exato de cada quadro nativo (mesmo padrão de
+    /// <see cref="_screenOutputUyvyBuffer"/>) — nunca compartilhado com <see cref="_screenOutputBgraBuffer"/>,
+    /// que agora precisa ficar sempre no tamanho fixo do canvas (ver comentário ali).
+    /// </summary>
+    private byte[]? _screenOutputBgraNativeBuffer;
 
     /// <summary>Cópia administrada reaproveitada do buffer nativo (<see cref="Engine.EngineFrameReadyEventArgs.Data"/>, um <see cref="IntPtr"/>) de cada quadro — precisa existir porque <see cref="UyvyBgraConverter.ConvertToBgra32"/> trabalha sobre <c>byte[]</c>, nunca indexando um ponteiro nativo diretamente (lento demais chamado por quadro).</summary>
     private byte[]? _screenOutputUyvyBuffer;
@@ -1502,41 +1532,63 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
 
             Marshal.Copy(e.Data, _screenOutputUyvyBuffer, 0, byteCount);
 
-            // Correção pós-entrega (v1.0.126, 2026-12-20): este buffer era alocado UMA VEZ só, com
-            // tamanho fixo (BackgroundArtRenderer.FrameWidth/FrameHeight — a resolução padrão que o
-            // Engine sempre usa pra vídeo de arquivo). Uma fonte NDI recebida pode ter QUALQUER
-            // resolução nativa — se for maior que o padrão, ConvertToBgra32 escreveria além do fim
-            // deste buffer (estouro silencioso, capturado só pelo catch genérico lá embaixo, deixando
-            // a tela congelada sem nenhum quadro novo — um dos sintomas relatados no primeiro teste
-            // real). Agora redimensiona sob demanda, mesmo padrão já usado acima pra
-            // _screenOutputUyvyBuffer.
-            var bgraByteCount = width * height * 4;
-            if (_screenOutputBgraBuffer is null || _screenOutputBgraBuffer.Length < bgraByteCount)
+            // Correção pós-entrega (v1.0.127, 2026-12-21): _screenOutputBgraBuffer volta a ser
+            // SEMPRE do tamanho fixo do canvas (ver comentário do campo) — nunca mais redimensionado
+            // pro tamanho nativo do quadro recebido (era o que a v1.0.126 fazia, e isso quebrou a
+            // arte de fundo, que compartilha este mesmo campo). Caminho rápido (width/height já
+            // batem com o canvas — SEMPRE verdade pra vídeo de arquivo, que o Engine já normaliza pro
+            // tamanho padrão): converte direto neste buffer fixo, sem nenhuma cópia/redimensionamento
+            // extra, mesmo comportamento de antes da v1.0.126 pra este caso.
+            const int canvasWidth = BackgroundArtRenderer.FrameWidth;
+            const int canvasHeight = BackgroundArtRenderer.FrameHeight;
+            var fixedByteCount = canvasWidth * canvasHeight * 4;
+            if (_screenOutputBgraBuffer is null || _screenOutputBgraBuffer.Length != fixedByteCount)
             {
-                _screenOutputBgraBuffer = new byte[bgraByteCount];
+                _screenOutputBgraBuffer = new byte[fixedByteCount];
             }
 
-            UyvyBgraConverter.ConvertToBgra32(_screenOutputUyvyBuffer, width, height, stride, _screenOutputBgraBuffer);
+            if (width == canvasWidth && height == canvasHeight)
+            {
+                UyvyBgraConverter.ConvertToBgra32(_screenOutputUyvyBuffer, width, height, stride, _screenOutputBgraBuffer);
+            }
+            else
+            {
+                // Só acontece com uma fonte NDI recebida de resolução DIFERENTE do canvas padrão
+                // (vídeo de arquivo e arte de fundo sempre caem no "if" acima). Converte primeiro no
+                // tamanho NATIVO do quadro (_screenOutputBgraNativeBuffer, redimensionado sob demanda
+                // — nunca compartilhado com _screenOutputBgraBuffer) e então reamostra pro canvas
+                // fixo, garantindo que o bitmap inteiro seja sempre reescrito por completo — elimina
+                // o sintoma "pisca com a imagem/vídeo anterior" (pixels antigos que ficavam visíveis
+                // nas bordas não cobertas por um quadro NDI menor que o canvas, quando
+                // WriteScreenOutputBitmap só sobrescrevia um retângulo do tamanho do quadro nativo).
+                var nativeByteCount = width * height * 4;
+                if (_screenOutputBgraNativeBuffer is null || _screenOutputBgraNativeBuffer.Length < nativeByteCount)
+                {
+                    _screenOutputBgraNativeBuffer = new byte[nativeByteCount];
+                }
+
+                UyvyBgraConverter.ConvertToBgra32(_screenOutputUyvyBuffer, width, height, stride, _screenOutputBgraNativeBuffer);
+                ResizeBgra32NearestNeighbor(_screenOutputBgraNativeBuffer, width, height, _screenOutputBgraBuffer, canvasWidth, canvasHeight);
+            }
 
             var bgra = _screenOutputBgraBuffer;
             Application.Current?.Dispatcher.BeginInvoke(() =>
             {
                 try
                 {
-                    WriteScreenOutputBitmap(bgra, width, height);
+                    // Correção pós-entrega (v1.0.127, 2026-12-21): sempre escreve com as dimensões
+                    // FIXAS do canvas (nunca mais width/height do quadro de origem) — bgra já está
+                    // sempre no tamanho fixo (ver acima), então isto sempre reescreve o bitmap
+                    // inteiro, nunca deixando pixels antigos de um quadro anterior (de tamanho
+                    // diferente) visíveis numa borda não coberta.
+                    WriteScreenOutputBitmap(bgra, canvasWidth, canvasHeight);
                 }
                 catch (Exception)
                 {
-                    // Correção pós-entrega (v1.0.126, 2026-12-20): WriteScreenOutputBitmap escreve
-                    // num WriteableBitmap de tamanho FIXO (BackgroundArtRenderer.FrameWidth/Height) —
-                    // se uma fonte NDI recebida tiver resolução nativa DIFERENTE desse padrão,
-                    // WritePixels lança (retângulo maior que o bitmap). Antes desta correção, isto
-                    // rodava dentro de um Dispatcher.BeginInvoke sem nenhum catch — uma exceção aqui
-                    // subiria direto pra UI thread, risco real de derrubar o programa inteiro (este
-                    // projeto já teve histórico de crashes assim em código de vídeo). Preferível
-                    // perder silenciosamente este quadro na tela (a saída NDI/vMix real, que não
-                    // depende deste WriteableBitmap, continua funcionando) do que arriscar o
-                    // programa inteiro.
+                    // Mantido por segurança (histórico de crashes em código de vídeo deste projeto),
+                    // mesmo que agora bgra/width/height sempre batam exatamente com o WriteableBitmap
+                    // (o cenário que causava a exceção aqui na v1.0.126 — retângulo maior que o
+                    // bitmap — não deveria mais acontecer).
                 }
                 finally
                 {
@@ -1561,6 +1613,57 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
         }
 
         _screenOutputBitmap.WritePixels(new Int32Rect(0, 0, width, height), bgra, width * 4, 0);
+    }
+
+    /// <summary>
+    /// Correção pós-entrega (v1.0.127, 2026-12-21): reamostra <paramref name="src"/> (BGRA32,
+    /// <paramref name="srcWidth"/> x <paramref name="srcHeight"/>, passo de linha fixo
+    /// <c>srcWidth * 4</c>) pra <paramref name="dest"/> (BGRA32, <paramref name="destWidth"/> x
+    /// <paramref name="destHeight"/>, mesmo passo de linha fixo sem padding), usando vizinho mais
+    /// próximo (nearest neighbor) — só usado por <see cref="ForwardFrameToScreens"/> quando uma fonte
+    /// NDI recebida tem resolução NATIVA diferente do canvas fixo deste projeto
+    /// (<see cref="BackgroundArtRenderer.FrameWidth"/> x <see cref="BackgroundArtRenderer.FrameHeight"/>).
+    /// Decisão deliberada por vizinho mais próximo (não bilinear/bicúbico): é o jeito mais simples e
+    /// barato de garantir que o canvas INTEIRO seja sempre completamente reescrito a cada quadro —
+    /// o objetivo aqui é eliminar pixels antigos (de um quadro anterior, de tamanho diferente) que
+    /// ficavam visíveis nas bordas não cobertas, não produzir a melhor qualidade visual possível
+    /// (uma fonte NDI com resolução diferente do canvas já é um caso de borda, não o caminho
+    /// principal de vídeo de arquivo). <paramref name="dest"/> é sempre completamente escrito, mesmo
+    /// quando <paramref name="src"/> é menor que <paramref name="dest"/> em alguma dimensão.
+    /// </summary>
+    private static void ResizeBgra32NearestNeighbor(byte[] src, int srcWidth, int srcHeight, byte[] dest, int destWidth, int destHeight)
+    {
+        var srcStrideBytes = srcWidth * 4;
+        var destStrideBytes = destWidth * 4;
+
+        for (var destY = 0; destY < destHeight; destY++)
+        {
+            var srcY = destY * srcHeight / destHeight;
+            if (srcY >= srcHeight)
+            {
+                srcY = srcHeight - 1;
+            }
+
+            var srcRowOffset = srcY * srcStrideBytes;
+            var destRowOffset = destY * destStrideBytes;
+
+            for (var destX = 0; destX < destWidth; destX++)
+            {
+                var srcX = destX * srcWidth / destWidth;
+                if (srcX >= srcWidth)
+                {
+                    srcX = srcWidth - 1;
+                }
+
+                var srcOffset = srcRowOffset + (srcX * 4);
+                var destOffset = destRowOffset + (destX * 4);
+
+                dest[destOffset + 0] = src[srcOffset + 0];
+                dest[destOffset + 1] = src[srcOffset + 1];
+                dest[destOffset + 2] = src[srcOffset + 2];
+                dest[destOffset + 3] = src[srcOffset + 3];
+            }
+        }
     }
 
     private static bool IsBackgroundArtIdleState(DeckPlaybackState state) =>
@@ -1657,6 +1760,10 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
             return;
         }
 
+        // Correção pós-entrega (v1.0.127, 2026-12-21): o "??=" abaixo só é seguro porque
+        // _screenOutputBgraBuffer agora é SEMPRE mantido neste mesmo tamanho fixo por
+        // ForwardFrameToScreens (nunca mais encolhido pro tamanho nativo de um quadro NDI — ver
+        // comentário do campo) — era exatamente essa garantia que a v1.0.126 quebrou.
         _screenOutputBgraBuffer ??= new byte[BackgroundArtRenderer.FrameWidth * BackgroundArtRenderer.FrameHeight * 4];
         UyvyBgraConverter.ConvertToBgra32(frame, BackgroundArtRenderer.FrameWidth, BackgroundArtRenderer.FrameHeight, BackgroundArtRenderer.StrideBytes, _screenOutputBgraBuffer);
         WriteScreenOutputBitmap(_screenOutputBgraBuffer, BackgroundArtRenderer.FrameWidth, BackgroundArtRenderer.FrameHeight);

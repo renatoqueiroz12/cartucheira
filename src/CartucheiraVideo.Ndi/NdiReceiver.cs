@@ -71,7 +71,11 @@ public sealed class NdiReceiver : IDisposable
                 p_ndi_name = _sourceNamePtr,
                 p_url_address = IntPtr.Zero,
             },
-            color_format = NDIlib_recv_color_format_e.NDIlib_recv_color_format_UYVY_BGRA,
+            // Correção pós-entrega (v1.0.128, 2026-12-21): trocado de UYVY_BGRA pra BGRX_BGRA — ver
+            // comentário completo em NDIlib_recv_color_format_e sobre o porquê (BGRX/BGRA têm o
+            // MESMO layout de memória, elimina a necessidade de verificar/descartar quadros por
+            // FourCC, e elimina de vez a classe de bug "quadro RGB tratado como UYVY").
+            color_format = NDIlib_recv_color_format_e.NDIlib_recv_color_format_BGRX_BGRA,
             bandwidth = NDIlib_recv_bandwidth_e.NDIlib_recv_bandwidth_highest,
             allow_video_fields = false,
             p_ndi_recv_name = _recvNamePtr,
@@ -134,17 +138,17 @@ public sealed class NdiReceiver : IDisposable
 
             try
             {
-                // Correção pós-entrega (v1.0.126, 2026-12-20): confere o FourCC de verdade antes de
-                // repassar o quadro — pedimos UYVY_BGRA (ver comentário completo em
-                // NDIlib_recv_color_format_e), que normalmente devolve UYVY, mas a própria SDK cai
-                // pra BGRA sozinha nos casos raros de fonte com canal alfa. Um quadro BGRA tratado
-                // como UYVY (conversão YUV→RGB em cima de bytes que já são RGB) produz uma imagem
-                // com tingimento de cor errado — exatamente o sintoma relatado pelo usuário no
-                // primeiro teste real ("vídeo meio rosado"), causado então pelo valor ERRADO do
-                // enum (corrigido junto nesta mesma versão) — este descarte aqui é uma segunda
-                // camada de defesa pros casos (raros) em que a SDK legitimamente devolve outro
-                // formato mesmo com o enum certo.
-                if (videoFrame.FourCC != NDIlib_FourCC_video_type_e.NDIlib_FourCC_video_type_UYVY)
+                // Correção pós-entrega (v1.0.128, 2026-12-21): desde a troca pra BGRX_BGRA (ver
+                // comentário completo em NDIlib_recv_color_format_e), QUALQUER quadro de vídeo
+                // devolvido já é BGRX ou BGRA — os dois têm o MESMO layout de memória (4 bytes/pixel,
+                // B,G,R,X-ou-A), então os dois são aceitos igual aqui, sem distinção (quem consome
+                // este evento sempre trata como BGRA32, ignorando o 4º byte). Só descarta
+                // (silenciosamente, como sempre) um FourCC realmente inesperado — não deveria
+                // acontecer pedindo BGRX_BGRA, mantido só como segunda camada de defesa (mesmo
+                // espírito da v1.0.126, que descartava por engano todo quadro com alfa — exatamente
+                // o bug corrigido nesta versão).
+                if (videoFrame.FourCC != NDIlib_FourCC_video_type_e.NDIlib_FourCC_video_type_BGRA &&
+                    videoFrame.FourCC != NDIlib_FourCC_video_type_e.NDIlib_FourCC_video_type_BGRX)
                 {
                     continue;
                 }

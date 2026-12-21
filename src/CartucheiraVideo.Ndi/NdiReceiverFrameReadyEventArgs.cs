@@ -23,7 +23,11 @@ public sealed class NdiReceiverFrameReadyEventArgs : EventArgs
         StrideBytes = strideBytes;
     }
 
-    /// <summary>Ponteiro pro buffer de vídeo recebido — formato UYVY na grande maioria das fontes (ver <see cref="NDIlib_recv_color_format_e"/>), válido só durante o handler deste evento.</summary>
+    /// <summary>
+    /// Ponteiro pro buffer de vídeo recebido — formato BGRA32/BGRX32 (4 bytes/pixel, ordem
+    /// B,G,R,X-ou-A; ver <see cref="NDIlib_recv_color_format_e"/>, correção pós-entrega v1.0.128),
+    /// NUNCA UYVY, válido só durante o handler deste evento.
+    /// </summary>
     public IntPtr Data { get; }
 
     public int Width { get; }

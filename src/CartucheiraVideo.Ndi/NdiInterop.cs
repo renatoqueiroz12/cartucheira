@@ -229,6 +229,28 @@ internal struct NDIlib_source_t
 /// um quadro que não seja UYVY, em vez de assumir cegamente (a entrega anterior dizia fazer isso
 /// neste mesmo comentário, mas o código ainda não fazia — corrigido agora).
 /// </summary>
+/// <remarks>
+/// CORREÇÃO PÓS-ENTREGA (v1.0.128, 2026-12-21): "casos raros com alfa" acima estava ERRADO — não é
+/// raro, é qualquer fonte NDI cuja origem anuncia canal alfa (confirmado contra a documentação
+/// oficial, docs.ndi.video/all/developing-with-ndi/sdk/ndi-recv.md: "In general, there are two
+/// color formats used in any scenario: one that exists when the source has an alpha channel and
+/// another when it does not" — <c>UYVY_BGRA</c> é um formato MISTO por natureza, não um pedido de
+/// "sempre UYVY" com uma exceção ocasional). O descarte de quadros não-UYVY que <see cref="NdiReceiver"/>
+/// ganhou na v1.0.126 (pra defender contra o enum com valor errado daquela época) acabou descartando
+/// SILENCIOSAMENTE todo quadro legítimo com canal alfa pra sempre — exatamente o "mostra, não mostra,
+/// trava" relatado pelo usuário testando contra uma fonte real (provavelmente vMix/Resolume, que
+/// costumam anunciar alfa mesmo em conteúdo opaco).
+///
+/// Corrigido trocando o formato pedido pra <c>BGRX_BGRA</c>: <c>BGRX</c> (sem alfa) e <c>BGRA</c>
+/// (com alfa) têm o MESMO layout de memória (4 bytes/pixel, ordem B,G,R,X-ou-A) — a ÚNICA diferença é
+/// o 4º byte (sempre 255 em BGRX, um alfa de verdade em BGRA), que este projeto IGNORA de propósito
+/// (não compõe transparência em lugar nenhum — Telas/NDI-out sempre desenham opaco). Ou seja: pedindo
+/// <c>BGRX_BGRA</c>, QUALQUER quadro recebido (tenha ou não alfa) pode ser tratado de forma IDÊNTICA,
+/// sem precisar mais verificar/descartar nada por FourCC — elimina de vez esta classe inteira de bug
+/// (nenhum quadro legítimo é descartado, não importa se a fonte declara alfa ou não) E a classe de
+/// bug da v1.0.125/v1.0.126 (um quadro RGB tratado como UYVY, produzindo tingimento de cor) — nenhuma
+/// conversão YUV acontece mais na recepção, <see cref="NdiReceiver"/> sempre entrega BGRA32 puro.
+/// </remarks>
 internal enum NDIlib_recv_color_format_e
 {
     NDIlib_recv_color_format_BGRX_BGRA = 0,

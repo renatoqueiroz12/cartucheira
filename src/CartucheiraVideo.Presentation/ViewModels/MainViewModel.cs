@@ -461,6 +461,26 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         VideosChannel.RefreshScreenOutputs();
         VideosChannel.RefreshBackgroundArt();
 
+        // Correção pós-entrega (v1.0.128, 2026-12-21): usuário reportou a imagem padrão (arte de
+        // fundo ociosa) não aparecendo ao abrir o programa, mas aparecendo depois de tocar e parar
+        // algo (qualquer coisa) num Deck/canal. Hipótese (NÃO confirmada numa máquina real — só
+        // raciocínio, mantida como rede de segurança ADITIVA, nunca removendo as chamadas imediatas
+        // acima): a primeira escrita no WriteableBitmap compartilhado (RefreshBackgroundArt, logo
+        // acima) acontece no MESMO instante em que RefreshScreenOutputs acabou de criar/mostrar a(s)
+        // ScreenOutputWindow(s) — o WPF pode ainda não ter terminado o primeiro ciclo de
+        // layout/render dessa janela recém-criada quando a primeira escrita chega, perdendo a
+        // invalidação visual daquele quadro (uma troca de Estado real, mais tarde, força um redesenho
+        // novo por outro caminho, daí "aparece depois de tocar e parar"). Agendar mais UMA avaliação
+        // de arte de fundo, de baixa prioridade (só roda depois que a UI processar toda a fila de
+        // layout/render pendente, inclusive da(s) janela(s) recém-abertas), é inofensivo mesmo que
+        // esta hipótese esteja errada — só reavalia de novo um estado que já devia estar correto.
+        Application.Current?.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+        {
+            DeckA.RefreshBackgroundArt();
+            DeckB.RefreshBackgroundArt();
+            VideosChannel.RefreshBackgroundArt();
+        }));
+
         // Sprint Teleprompter (2026-11-16): mesmo motivo/mesmo lugar dos dois pares acima — a
         // checagem de "nunca abrir no monitor do operador" (ver TeleprompterViewModel.RefreshWindow)
         // só funciona depois da MainWindow já estar em Application.Current.Windows.
@@ -487,7 +507,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// arquitetura/versao-atual.md (doc do projeto) pro numero mais recente entregue, fonte de
     /// verdade entre sessoes.
     /// </summary>
-    public string VersionLabel => "v1.0.127";
+    public string VersionLabel => "v1.0.128";
 
     public DeckViewModel DeckA { get; }
 

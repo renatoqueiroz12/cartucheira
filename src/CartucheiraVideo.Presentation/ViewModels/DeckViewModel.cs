@@ -153,6 +153,45 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
     private volatile bool _backgroundArtSending;
 
     /// <summary>
+    /// Correção pós-entrega (v1.0.128, 2026-12-21): DOIS buffers nativos alternados ("ping-pong"),
+    /// mesmo padrão exato já usado por <see cref="Engine.PlaybackEngine"/> pro vídeo de arquivo (ver
+    /// comentário de classe dele) — reaproveitados a cada quadro de uma fonte NDI RECEBIDA
+    /// (<see cref="FeedExternalVideoFrame"/>) pra guardar a conversão BGRA→UYVY
+    /// (<see cref="UyvyBgraConverter.ConvertFromBgra32"/>) pronta pra reenviar ao <see cref="_ndiSender"/>
+    /// (que só fala UYVY, nunca BGRA — ver <see cref="Ndi.NdiSender.SendFrame"/>, variante ASSÍNCRONA).
+    ///
+    /// DELIBERADAMENTE ping-pong, não um buffer único com <see cref="Ndi.NdiSender.SyncPendingVideoFrame"/>
+    /// chamado a cada quadro (como <see cref="_backgroundArtBuffer"/> faz) — ali o conteúdo NUNCA
+    /// muda entre chamadas (arte estática), então syncar a cada tick do timer de 200ms é barato; aqui
+    /// o conteúdo muda A CADA QUADRO de uma fonte ao vivo (até 60/seg) — sincronizar a cada quadro
+    /// bloquearia a THREAD DE CAPTURA do <c>Ndi.NdiReceiver</c> esperando o envio anterior terminar,
+    /// exatamente a mesma classe de problema de performance que motivou a troca SÍNCRONO→ASSÍNCRONO
+    /// na Sprint NDI-video-async (ver comentário de classe de <see cref="Ndi.NdiSender"/>) — só que
+    /// desta vez na thread de captura NDI em vez da de decodificação do LibVLC. Alternando entre dois
+    /// buffers, o quadro N só volta a ser escrito na próxima vez que ESTE MESMO índice for usado de
+    /// novo (dois quadros depois) — folga suficiente pro envio assíncrono anterior terminar sem
+    /// nenhuma sincronização manual no caminho quente, e <see cref="Ndi.NdiSender.SendFrame"/> (se
+    /// por acaso ainda não tiver terminado) sincroniza sozinho na chamada seguinte, mesmo raciocínio
+    /// já documentado em <see cref="OnEngineFrameReady"/>.
+    ///
+    /// Redimensionar (resolução nova, só acontece ao trocar de fonte NDI — não no caminho quente) É
+    /// uma exceção que PRECISA sincronizar antes de liberar o slot antigo — ver
+    /// <see cref="SendExternalBgra32ToNdiOut"/>. <see cref="_externalFeedGate"/> protege os dois
+    /// arrays/índice contra uma corrida real: <see cref="FeedExternalVideoFrame"/> roda na thread de
+    /// captura própria do <c>Ndi.NdiReceiver</c> dono, mas <see cref="EndExternalFeed"/>/<see cref="Dispose"/>
+    /// (que também liberam estes buffers) rodam na UI thread — um operador pode clicar Parar/trocar de
+    /// cartucho no EXATO instante em que um quadro está chegando.
+    /// </summary>
+    private readonly object _externalFeedGate = new();
+    private readonly IntPtr[] _externalFeedUyvyBuffers = new IntPtr[2];
+    private readonly int[] _externalFeedUyvyBufferCapacitiesBytes = new int[2];
+    private int _externalFeedUyvyBufferIndex;
+
+    /// <summary>Buffers gerenciados reaproveitados por <see cref="FeedExternalVideoFrame"/> — <see cref="_externalFeedBgraScratch"/> guarda a cópia "destridada" (tightly packed) do quadro BGRA32 nativo recebido; <see cref="_externalFeedUyvyScratch"/> guarda a conversão BGRA→UYVY (<see cref="UyvyBgraConverter.ConvertFromBgra32"/>) antes de copiar pro buffer nativo acima. Nenhum dos dois precisa de lock — só lidos/escritos pela mesma thread de captura, uma chamada de cada vez, nunca concorrente consigo mesma.</summary>
+    private byte[]? _externalFeedBgraScratch;
+    private byte[]? _externalFeedUyvyScratch;
+
+    /// <summary>
     /// Sprint Telas-Saida-Direta (2026-11-10): uma <see cref="ScreenOutputWindow"/> aberta por
     /// monitor atualmente selecionado em <see cref="Core.Deck.ScreenOutputDeviceNames"/> (só quando
     /// <see cref="Core.Deck.SendToScreens"/> está ligado) — ver <see cref="RefreshScreenOutputs"/>
@@ -1455,24 +1494,183 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
         _loadedFilePath = null;
         LoadedFileName = "Vazio";
         ResetToCue();
+        ReleaseExternalFeedUyvyBuffer();
     }
 
     /// <summary>
-    /// Sprint NDI-Receptor (2026-12-20): recebe um quadro já capturado por um <c>Ndi.NdiReceiver</c>
-    /// externo (dono: <see cref="VideoBankViewModel"/>) e o repassa pro MESMO caminho de saída que um
-    /// quadro de arquivo normal usaria (<see cref="_ndiSender"/>/<see cref="ForwardFrameToScreens"/>)
-    /// — assim vMix/Resolume/Telas continuam consumindo o NDI-out/telas DESTE Deck sem saber ou se
-    /// importar que a origem agora é uma fonte NDI recebida em vez de um arquivo tocado pelo LibVLC.
-    /// Deliberadamente usa <see cref="Engine.EngineFrameReadyEventArgs"/> (tipo do Engine, não do
-    /// Ndi) só pra reaproveitar <see cref="ForwardFrameToScreens"/> sem duplicar lógica — a
-    /// Presentation já referencia tanto Engine quanto Ndi, então este "wrapping" não cria nenhum
-    /// acoplamento novo entre os dois projetos leaf. Chamado na mesma thread de captura do
-    /// NdiReceiver (nunca a UI thread), mesma convenção de <see cref="OnEngineFrameReady"/>.
+    /// Sprint NDI-Receptor (2026-12-20) — recebe um quadro já capturado por um <c>Ndi.NdiReceiver</c>
+    /// externo (dono: <see cref="VideoBankViewModel"/>) e o repassa pro NDI-out/Telas deste Deck —
+    /// assim vMix/Resolume/Telas continuam consumindo a saída deste Deck sem saber ou se importar que
+    /// a origem agora é uma fonte NDI recebida em vez de um arquivo tocado pelo LibVLC. Chamado na
+    /// mesma thread de captura do <c>NdiReceiver</c> (nunca a UI thread), mesma convenção de
+    /// <see cref="OnEngineFrameReady"/>.
+    ///
+    /// Correção pós-entrega (v1.0.128, 2026-12-21): <paramref name="data"/> agora chega em BGRA32/
+    /// BGRX32 (tightly packed ou com padding, ver <paramref name="strideBytes"/>), NUNCA mais UYVY —
+    /// ver comentário completo de <see cref="Ndi.NdiInterop.NDIlib_recv_color_format_e"/> sobre o
+    /// motivo da troca (um quadro com canal alfa SEMPRE vinha em BGRA mesmo pedindo UYVY_BGRA, e a
+    /// versão anterior descartava esses quadros silenciosamente — causa real do "mostra, não mostra,
+    /// trava" relatado pelo usuário). Primeiro passo aqui é SEMPRE "destridar" (remover qualquer
+    /// padding de linha) pra um buffer gerenciado tightly packed (<see cref="_externalFeedBgraScratch"/>,
+    /// reaproveitado, cresce sob demanda) — usado em seguida tanto pro reenvio NDI quanto pras Telas.
     /// </summary>
     public void FeedExternalVideoFrame(IntPtr data, int width, int height, int strideBytes)
     {
-        _ndiSender?.SendFrame(data, width, height, strideBytes);
-        ForwardFrameToScreens(new Engine.EngineFrameReadyEventArgs(data, width, height, strideBytes));
+        if (width <= 0 || height <= 0)
+        {
+            return;
+        }
+
+        var tightStrideBytes = width * 4;
+        var byteCount = height * tightStrideBytes;
+
+        if (_externalFeedBgraScratch is null || _externalFeedBgraScratch.Length < byteCount)
+        {
+            _externalFeedBgraScratch = new byte[byteCount];
+        }
+
+        if (strideBytes == tightStrideBytes)
+        {
+            Marshal.Copy(data, _externalFeedBgraScratch, 0, byteCount);
+        }
+        else
+        {
+            // Quadro com padding de linha (stride > width * 4) — copia linha a linha, nunca o bloco
+            // inteiro de uma vez (um Marshal.Copy único assumiria tightStrideBytes == strideBytes).
+            for (var row = 0; row < height; row++)
+            {
+                var srcRowPtr = IntPtr.Add(data, row * strideBytes);
+                Marshal.Copy(srcRowPtr, _externalFeedBgraScratch, row * tightStrideBytes, tightStrideBytes);
+            }
+        }
+
+        SendExternalBgra32ToNdiOut(_externalFeedBgraScratch, width, height);
+        ForwardExternalBgra32ToScreens(_externalFeedBgraScratch, width, height);
+    }
+
+    /// <summary>
+    /// Correção pós-entrega (v1.0.128, 2026-12-21): reenvia um quadro BGRA32 já "destridado" (ver
+    /// <see cref="FeedExternalVideoFrame"/>) de uma fonte NDI RECEBIDA pro NDI-out deste Deck —
+    /// <see cref="_ndiSender"/> só fala UYVY (<see cref="Ndi.NdiSender.SendFrame"/> declara o FourCC
+    /// fixo), então converte primeiro (<see cref="UyvyBgraConverter.ConvertFromBgra32(byte[],int,int,byte[])"/>,
+    /// pro buffer gerenciado reaproveitado <see cref="_externalFeedUyvyScratch"/>) antes de copiar pro
+    /// slot NATIVO da vez em <see cref="_externalFeedUyvyBuffers"/> (ping-pong, ver comentário
+    /// completo do campo) e chamar <see cref="Ndi.NdiSender.SendFrame"/> (variante ASSÍNCRONA, igual
+    /// ao resto do projeto) — SEM sincronizar no caminho quente, igual a <see cref="OnEngineFrameReady"/>.
+    /// </summary>
+    private void SendExternalBgra32ToNdiOut(byte[] bgra, int width, int height)
+    {
+        if (_ndiSender is null)
+        {
+            return;
+        }
+
+        var evenWidth = width - (width % 2);
+        if (evenWidth <= 0)
+        {
+            return;
+        }
+
+        var uyvyStrideBytes = evenWidth * 2;
+        var uyvyByteCount = height * uyvyStrideBytes;
+
+        if (_externalFeedUyvyScratch is null || _externalFeedUyvyScratch.Length < uyvyByteCount)
+        {
+            _externalFeedUyvyScratch = new byte[uyvyByteCount];
+        }
+
+        UyvyBgraConverter.ConvertFromBgra32(bgra, width, height, _externalFeedUyvyScratch);
+
+        lock (_externalFeedGate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            var index = _externalFeedUyvyBufferIndex;
+
+            if (_externalFeedUyvyBuffers[index] == IntPtr.Zero || _externalFeedUyvyBufferCapacitiesBytes[index] < uyvyByteCount)
+            {
+                // Redimensionar só acontece ao trocar pra uma fonte NDI de resolução diferente — não
+                // no caminho quente (mesmo quadro-a-quadro de uma fonte já conectada nunca muda de
+                // tamanho). Diferente do caminho quente abaixo, aqui PRECISA sincronizar antes de
+                // liberar este slot especificamente — ele pode ainda estar em voo de um envio
+                // assíncrono anterior (o próprio ping-pong só garante folga de "dois quadros", não
+                // older que isso) — mesma disciplina de <see cref="_backgroundArtBuffer"/>.
+                _ndiSender.SyncPendingVideoFrame();
+
+                if (_externalFeedUyvyBuffers[index] != IntPtr.Zero)
+                {
+                    Marshal.FreeHGlobal(_externalFeedUyvyBuffers[index]);
+                }
+
+                _externalFeedUyvyBuffers[index] = Marshal.AllocHGlobal(uyvyByteCount);
+                _externalFeedUyvyBufferCapacitiesBytes[index] = uyvyByteCount;
+            }
+
+            Marshal.Copy(_externalFeedUyvyScratch, 0, _externalFeedUyvyBuffers[index], uyvyByteCount);
+            _ndiSender.SendFrame(_externalFeedUyvyBuffers[index], evenWidth, height, uyvyStrideBytes);
+
+            _externalFeedUyvyBufferIndex = 1 - index;
+        }
+    }
+
+    /// <summary>
+    /// Correção pós-entrega (v1.0.128, 2026-12-21): mesma checagem/descarte de quadro
+    /// (<see cref="_screenFrameInFlight"/>) de <see cref="ForwardFrameToScreens"/>, mas pra um quadro
+    /// BGRA32 que já chega pronto (fonte NDI recebida, ver <see cref="FeedExternalVideoFrame"/>) —
+    /// nunca precisa da conversão UYVY→BGRA32 (só <see cref="DispatchBgra32FrameToScreens"/>).
+    /// </summary>
+    private void ForwardExternalBgra32ToScreens(byte[] bgra, int width, int height)
+    {
+        if (!DomainDeck.SendToScreens || _screenOutputWindows.Count == 0 || _screenFrameInFlight)
+        {
+            return;
+        }
+
+        _screenFrameInFlight = true;
+
+        try
+        {
+            DispatchBgra32FrameToScreens(bgra, width, height);
+        }
+        catch (Exception)
+        {
+            _screenFrameInFlight = false;
+        }
+    }
+
+    /// <summary>
+    /// Correção pós-entrega (v1.0.128, 2026-12-21): libera os dois slots de
+    /// <see cref="_externalFeedUyvyBuffers"/> (sincronizando UMA vez antes, cobre qualquer que dos
+    /// dois ainda esteja em voo) — chamado por <see cref="EndExternalFeed"/> (fonte NDI parada/
+    /// trocada) e por <see cref="Dispose"/>. Sem efeito se nada foi alocado ainda (este Deck nunca
+    /// recebeu nenhum quadro de uma fonte NDI nesta sessão).
+    /// </summary>
+    private void ReleaseExternalFeedUyvyBuffer()
+    {
+        lock (_externalFeedGate)
+        {
+            if (_externalFeedUyvyBuffers[0] == IntPtr.Zero && _externalFeedUyvyBuffers[1] == IntPtr.Zero)
+            {
+                return;
+            }
+
+            _ndiSender?.SyncPendingVideoFrame();
+
+            for (var i = 0; i < _externalFeedUyvyBuffers.Length; i++)
+            {
+                if (_externalFeedUyvyBuffers[i] != IntPtr.Zero)
+                {
+                    Marshal.FreeHGlobal(_externalFeedUyvyBuffers[i]);
+                    _externalFeedUyvyBuffers[i] = IntPtr.Zero;
+                    _externalFeedUyvyBufferCapacitiesBytes[i] = 0;
+                }
+            }
+
+            _externalFeedUyvyBufferIndex = 0;
+        }
     }
 
     /// <summary>
@@ -1550,17 +1748,15 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
             if (width == canvasWidth && height == canvasHeight)
             {
                 UyvyBgraConverter.ConvertToBgra32(_screenOutputUyvyBuffer, width, height, stride, _screenOutputBgraBuffer);
+                DispatchBgra32FrameToScreens(_screenOutputBgraBuffer, canvasWidth, canvasHeight);
             }
             else
             {
-                // Só acontece com uma fonte NDI recebida de resolução DIFERENTE do canvas padrão
-                // (vídeo de arquivo e arte de fundo sempre caem no "if" acima). Converte primeiro no
+                // Só acontece com um vídeo de arquivo de resolução não-padrão (nunca deveria, o
+                // Engine normaliza pro canvas — mantido só por segurança). Converte primeiro no
                 // tamanho NATIVO do quadro (_screenOutputBgraNativeBuffer, redimensionado sob demanda
-                // — nunca compartilhado com _screenOutputBgraBuffer) e então reamostra pro canvas
-                // fixo, garantindo que o bitmap inteiro seja sempre reescrito por completo — elimina
-                // o sintoma "pisca com a imagem/vídeo anterior" (pixels antigos que ficavam visíveis
-                // nas bordas não cobertas por um quadro NDI menor que o canvas, quando
-                // WriteScreenOutputBitmap só sobrescrevia um retângulo do tamanho do quadro nativo).
+                // — nunca compartilhado com _screenOutputBgraBuffer) e deixa DispatchBgra32FrameToScreens
+                // reamostrar pro canvas fixo.
                 var nativeByteCount = width * height * 4;
                 if (_screenOutputBgraNativeBuffer is null || _screenOutputBgraNativeBuffer.Length < nativeByteCount)
                 {
@@ -1568,33 +1764,8 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
                 }
 
                 UyvyBgraConverter.ConvertToBgra32(_screenOutputUyvyBuffer, width, height, stride, _screenOutputBgraNativeBuffer);
-                ResizeBgra32NearestNeighbor(_screenOutputBgraNativeBuffer, width, height, _screenOutputBgraBuffer, canvasWidth, canvasHeight);
+                DispatchBgra32FrameToScreens(_screenOutputBgraNativeBuffer, width, height);
             }
-
-            var bgra = _screenOutputBgraBuffer;
-            Application.Current?.Dispatcher.BeginInvoke(() =>
-            {
-                try
-                {
-                    // Correção pós-entrega (v1.0.127, 2026-12-21): sempre escreve com as dimensões
-                    // FIXAS do canvas (nunca mais width/height do quadro de origem) — bgra já está
-                    // sempre no tamanho fixo (ver acima), então isto sempre reescreve o bitmap
-                    // inteiro, nunca deixando pixels antigos de um quadro anterior (de tamanho
-                    // diferente) visíveis numa borda não coberta.
-                    WriteScreenOutputBitmap(bgra, canvasWidth, canvasHeight);
-                }
-                catch (Exception)
-                {
-                    // Mantido por segurança (histórico de crashes em código de vídeo deste projeto),
-                    // mesmo que agora bgra/width/height sempre batam exatamente com o WriteableBitmap
-                    // (o cenário que causava a exceção aqui na v1.0.126 — retângulo maior que o
-                    // bitmap — não deveria mais acontecer).
-                }
-                finally
-                {
-                    _screenFrameInFlight = false;
-                }
-            });
         }
         catch (Exception)
         {
@@ -1602,6 +1773,67 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
             // o caminho principal do NDI, que já rodou acima com sucesso.
             _screenFrameInFlight = false;
         }
+    }
+
+    /// <summary>
+    /// Correção pós-entrega (v1.0.128, 2026-12-21): recebe um quadro BGRA32 já pronto (tightly
+    /// packed, passo de linha <c>width * 4</c>) — de QUALQUER origem (UYVY já convertido por
+    /// <see cref="ForwardFrameToScreens"/>, ou uma fonte NDI RECEBIDA que já chega em BGRA32/BGRX32,
+    /// ver <see cref="FeedExternalVideoFrame"/>) — garante que <see cref="_screenOutputBgraBuffer"/>
+    /// esteja no tamanho FIXO do canvas (copiando direto se <paramref name="sourceBgra"/> já for ESSE
+    /// mesmo buffer — caminho rápido, vídeo de arquivo — ou reamostrando via
+    /// <see cref="ResizeBgra32NearestNeighbor"/> se as dimensões não baterem — fonte NDI de resolução
+    /// diferente) e despacha a escrita no <see cref="WriteableBitmap"/> compartilhado pra UI thread,
+    /// com o mesmo descarte de quadro (<see cref="_screenFrameInFlight"/>) de sempre. Chamador já deve
+    /// ter confirmado <see cref="Core.Deck.SendToScreens"/>/<see cref="_screenOutputWindows"/> e
+    /// marcado <see cref="_screenFrameInFlight"/> = true antes de chamar isto.
+    /// </summary>
+    private void DispatchBgra32FrameToScreens(byte[] sourceBgra, int sourceWidth, int sourceHeight)
+    {
+        const int canvasWidth = BackgroundArtRenderer.FrameWidth;
+        const int canvasHeight = BackgroundArtRenderer.FrameHeight;
+        var fixedByteCount = canvasWidth * canvasHeight * 4;
+
+        if (_screenOutputBgraBuffer is null || _screenOutputBgraBuffer.Length != fixedByteCount)
+        {
+            _screenOutputBgraBuffer = new byte[fixedByteCount];
+        }
+
+        if (!ReferenceEquals(sourceBgra, _screenOutputBgraBuffer))
+        {
+            if (sourceWidth == canvasWidth && sourceHeight == canvasHeight)
+            {
+                Buffer.BlockCopy(sourceBgra, 0, _screenOutputBgraBuffer, 0, fixedByteCount);
+            }
+            else
+            {
+                // Elimina o sintoma "pisca com a imagem/vídeo anterior" (pixels antigos que ficavam
+                // visíveis nas bordas não cobertas por um quadro menor que o canvas) — o canvas
+                // INTEIRO é sempre reescrito por completo, nunca só um retângulo do tamanho nativo.
+                ResizeBgra32NearestNeighbor(sourceBgra, sourceWidth, sourceHeight, _screenOutputBgraBuffer, canvasWidth, canvasHeight);
+            }
+        }
+
+        var bgra = _screenOutputBgraBuffer;
+        Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            try
+            {
+                // Sempre escreve com as dimensões FIXAS do canvas (nunca as do quadro de origem) —
+                // bgra já está sempre no tamanho fixo (ver acima), então isto sempre reescreve o
+                // bitmap inteiro.
+                WriteScreenOutputBitmap(bgra, canvasWidth, canvasHeight);
+            }
+            catch (Exception)
+            {
+                // Mantido por segurança (histórico de crashes em código de vídeo deste projeto),
+                // mesmo que agora bgra/width/height sempre batam exatamente com o WriteableBitmap.
+            }
+            finally
+            {
+                _screenFrameInFlight = false;
+            }
+        });
     }
 
     /// <summary>Escreve um buffer BGRA32 já convertido no <see cref="_screenOutputBitmap"/> compartilhado — SEMPRE na UI thread (afinidade de thread do <see cref="WriteableBitmap"/>).</summary>
@@ -1620,8 +1852,9 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
     /// <paramref name="srcWidth"/> x <paramref name="srcHeight"/>, passo de linha fixo
     /// <c>srcWidth * 4</c>) pra <paramref name="dest"/> (BGRA32, <paramref name="destWidth"/> x
     /// <paramref name="destHeight"/>, mesmo passo de linha fixo sem padding), usando vizinho mais
-    /// próximo (nearest neighbor) — só usado por <see cref="ForwardFrameToScreens"/> quando uma fonte
-    /// NDI recebida tem resolução NATIVA diferente do canvas fixo deste projeto
+    /// próximo (nearest neighbor) — usado por <see cref="DispatchBgra32FrameToScreens"/> quando uma
+    /// origem (quase sempre uma fonte NDI recebida) tem resolução NATIVA diferente do canvas fixo
+    /// deste projeto
     /// (<see cref="BackgroundArtRenderer.FrameWidth"/> x <see cref="BackgroundArtRenderer.FrameHeight"/>).
     /// Decisão deliberada por vizinho mais próximo (não bilinear/bicúbico): é o jeito mais simples e
     /// barato de garantir que o canvas INTEIRO seja sempre completamente reescrito a cada quadro —
@@ -2190,6 +2423,11 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
         StopBackgroundArtTimer();
         _backgroundArtTimer?.Dispose();
         _backgroundArtTimer = null;
+
+        // Correção pós-entrega (v1.0.128, 2026-12-21): mesmo cuidado acima, pros buffers nativos de
+        // reenvio de uma fonte NDI recebida (ver comentário completo do campo
+        // _externalFeedUyvyBuffers) — libera (sincronizando antes) ANTES de descartar o NdiSender.
+        ReleaseExternalFeedUyvyBuffer();
 
         // Sprint Telas-Saida-Direta (2026-11-10): fecha todas as janelas de telão abertas deste
         // Deck — nunca deixar uma janela sem borda/sempre no topo pra trás depois que o Deck (ou o

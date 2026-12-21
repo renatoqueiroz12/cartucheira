@@ -81,9 +81,25 @@ public static class UyvyBgraConverter
     public static byte[] ConvertFromBgra32(byte[] bgra, int width, int height)
     {
         var evenWidth = width - (width % 2);
+        var dest = new byte[height * evenWidth * 2];
+        ConvertFromBgra32(bgra, width, height, dest);
+        return dest;
+    }
+
+    /// <summary>
+    /// Correção pós-entrega (v1.0.128, 2026-12-21, Sprint NDI-Receptor): mesma conversão de
+    /// <see cref="ConvertFromBgra32(byte[],int,int)"/>, mas escrevendo em
+    /// <paramref name="destUyvy"/> (precisa ter pelo menos <c>height * (width - width % 2) * 2</c>
+    /// bytes) em vez de alocar um buffer novo — pensado pra um caminho QUENTE chamado a cada quadro
+    /// (<c>ViewModels.DeckViewModel.FeedExternalVideoFrame</c>, reenviando uma fonte NDI RECEBIDA com
+    /// canal alfa pro NDI-out, que só fala UYVY), onde alocar um buffer novo por quadro seria
+    /// desperdício real — mesmo racional já documentado na classe pra <see cref="ConvertToBgra32"/>.
+    /// </summary>
+    public static void ConvertFromBgra32(byte[] bgra, int width, int height, byte[] destUyvy)
+    {
+        var evenWidth = width - (width % 2);
         var srcStrideBytes = width * 4;
         var destStrideBytes = evenWidth * 2;
-        var dest = new byte[height * destStrideBytes];
 
         for (var row = 0; row < height; row++)
         {
@@ -103,14 +119,12 @@ public static class UyvyBgraConverter
                 var v = (byte)((v0 + v1) / 2);
 
                 var o = destRowOffset + (x * 2);
-                dest[o + 0] = u;
-                dest[o + 1] = y0;
-                dest[o + 2] = v;
-                dest[o + 3] = y1;
+                destUyvy[o + 0] = u;
+                destUyvy[o + 1] = y0;
+                destUyvy[o + 2] = v;
+                destUyvy[o + 3] = y1;
             }
         }
-
-        return dest;
     }
 
     /// <summary>BT.601, faixa limitada (16-235 luma, 16-240 croma) — mesma convenção de <c>BackgroundArtRenderer.RgbToYuv</c>, duplicada aqui de propósito (ver comentário de <see cref="ConvertFromBgra32"/>).</summary>

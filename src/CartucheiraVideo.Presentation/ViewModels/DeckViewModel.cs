@@ -192,6 +192,31 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
     private byte[]? _externalFeedUyvyScratch;
 
     /// <summary>
+    /// Correção pós-entrega (v1.0.130, 2026-12-21): usuário reportou que, ao clicar numa fonte NDI, a
+    /// saída "não abre" de início — fica mostrando o quadro de algo exibido ANTERIORMENTE (nem a arte
+    /// de fundo, nem o NDI) por um tempo, até eventualmente começar a piscar entre a arte de fundo e o
+    /// NDI. Causa raiz: <see cref="BeginExternalFeed"/> marcava <see cref="State"/> = Playing na hora,
+    /// ANTES de qualquer quadro de verdade ter chegado da rede — isso desligava a arte de fundo
+    /// imediatamente (via <see cref="UpdateBackgroundArtIdleSender"/>), mas como nenhum conteúdo novo
+    /// ainda existia pra ocupar o lugar dela, a saída ficava sem NENHUM produtor escrevendo nela
+    /// durante toda a janela de conexão da fonte NDI (que pode levar de alguns quadros a alguns
+    /// segundos, mesmo depois do aquecimento da v1.0.129) — daí o quadro antigo "congelado" na tela.
+    ///
+    /// Estes dois campos adiam a transição pra Playing até o PRIMEIRO quadro de verdade chegar (ver
+    /// <see cref="FeedExternalVideoFrame"/>) — exatamente como um vídeo de arquivo já se comporta hoje
+    /// (fica em Cue, mostrando a arte de fundo normalmente, até o LibVLC confirmar que já está
+    /// tocando de verdade). <see cref="_externalFeedActive"/> é verdadeiro do início de
+    /// <see cref="BeginExternalFeed"/> até <see cref="EndExternalFeed"/> (guarda contra um quadro
+    /// atrasado da thread de captura chegando depois do feed já ter sido encerrado/trocado — nunca
+    /// deve reviver o Deck pra Playing nesse caso). <see cref="_externalFeedAwaitingFirstFrame"/> é
+    /// consumido (volta a falso) na primeira vez que um quadro chega depois de um
+    /// <see cref="BeginExternalFeed"/> — nunca dispara a transição de novo até o próximo
+    /// Begin/EndExternalFeed.
+    /// </summary>
+    private bool _externalFeedActive;
+    private bool _externalFeedAwaitingFirstFrame;
+
+    /// <summary>
     /// Sprint Telas-Saida-Direta (2026-11-10): uma <see cref="ScreenOutputWindow"/> aberta por
     /// monitor atualmente selecionado em <see cref="Core.Deck.ScreenOutputDeviceNames"/> (só quando
     /// <see cref="Core.Deck.SendToScreens"/> está ligado) — ver <see cref="RefreshScreenOutputs"/>
@@ -1481,10 +1506,21 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
     /// real carregado no LibVLC pra tocar; só queremos que o Deck PAREÇA e SE COMPORTE como se
     /// estivesse tocando (pro operador, pro vMix/Resolume, pro NDI-out e pras Telas, que são todos
     /// downstream de <see cref="State"/>/<see cref="ForwardFrameToScreens"/>, nunca de "quem" está
-    /// alimentando os quadros). Importante: <see cref="State"/> = Playing aqui é o que faz
-    /// <see cref="UpdateBackgroundArtIdleSender"/> suspender a arte de fundo automaticamente (mesma
-    /// checagem que já usa pra playback de arquivo normal) — sem isso, o timer de idle brigaria com
-    /// os quadros NDI ao vivo na mesma saída.
+    /// alimentando os quadros).
+    ///
+    /// Correção pós-entrega (v1.0.130, 2026-12-21): ATÉ a v1.0.129, <see cref="State"/> virava Playing
+    /// bem aqui, na hora — ANTES de qualquer quadro de verdade ter chegado da fonte NDI (a conexão por
+    /// nome pode levar de alguns quadros a alguns segundos, mesmo com o aquecimento da v1.0.129). Isso
+    /// desligava a arte de fundo imediatamente (ver <see cref="UpdateBackgroundArtIdleSender"/>), mas
+    /// como nenhum conteúdo novo ainda existia pra ocupar o lugar dela, a saída ficava sem NENHUM
+    /// produtor escrevendo nela durante toda a janela de conexão — o operador via o último quadro
+    /// "congelado" de antes (nem a arte de fundo, nem o NDI nem nada novo), exatamente o "não abre, fica
+    /// mostrando a frame de algo exibido anteriormente" relatado. Agora <see cref="State"/> só vira
+    /// Playing quando o PRIMEIRO quadro de verdade chegar (ver <see cref="_externalFeedAwaitingFirstFrame"/>/
+    /// <see cref="FeedExternalVideoFrame"/>) — até lá, o Deck fica no estado em que já estava (Cue, vindo
+    /// do Stop() que sempre precede isto em <see cref="VideoBankViewModel.PlayPad"/>), então a arte de
+    /// fundo (se configurada) continua cobrindo a saída normalmente durante toda a conexão, exatamente
+    /// como <see cref="Load"/>+Play já faz pra um vídeo de arquivo.
     /// </summary>
     public void BeginExternalFeed(string sourceLabel)
     {
@@ -1502,7 +1538,11 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
         RemainingTime = "AO VIVO";
         DurationDisplay = "AO VIVO";
 
-        State = DeckPlaybackState.Playing;
+        // Correção pós-entrega (v1.0.130, 2026-12-21): ver comentário completo acima — NÃO marca
+        // Playing aqui mais. _externalFeedAwaitingFirstFrame é quem decide isso agora, no primeiro
+        // quadro de verdade (FeedExternalVideoFrame).
+        _externalFeedActive = true;
+        _externalFeedAwaitingFirstFrame = true;
     }
 
     /// <summary>
@@ -1516,6 +1556,14 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
     {
         _loadedFilePath = null;
         LoadedFileName = "Vazio";
+
+        // Correção pós-entrega (v1.0.130, 2026-12-21): desarma os dois antes do ResetToCue abaixo —
+        // garante que nenhum quadro atrasado da thread de captura (chegando bem no instante de um
+        // Stop/troca de cartucho) consiga reviver este Deck pra Playing depois do feed já ter sido
+        // oficialmente encerrado.
+        _externalFeedActive = false;
+        _externalFeedAwaitingFirstFrame = false;
+
         ResetToCue();
         ReleaseExternalFeedUyvyBuffer();
     }
@@ -1536,12 +1584,25 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
     /// trava" relatado pelo usuário). Primeiro passo aqui é SEMPRE "destridar" (remover qualquer
     /// padding de linha) pra um buffer gerenciado tightly packed (<see cref="_externalFeedBgraScratch"/>,
     /// reaproveitado, cresce sob demanda) — usado em seguida tanto pro reenvio NDI quanto pras Telas.
+    ///
+    /// Correção pós-entrega (v1.0.130, 2026-12-21): ver comentário completo de
+    /// <see cref="_externalFeedAwaitingFirstFrame"/>/<see cref="BeginExternalFeed"/> — o PRIMEIRO
+    /// quadro recebido depois de um <see cref="BeginExternalFeed"/> agora é quem decide que o Deck
+    /// está realmente "tocando" (<see cref="State"/> = Playing), nunca mais a chamada de
+    /// <see cref="BeginExternalFeed"/> sozinha. Chamado aqui, não lá, porque é só aqui que sabemos de
+    /// verdade que a fonte NDI já está entregando conteúdo.
     /// </summary>
     public void FeedExternalVideoFrame(IntPtr data, int width, int height, int strideBytes)
     {
         if (width <= 0 || height <= 0)
         {
             return;
+        }
+
+        if (_externalFeedActive && _externalFeedAwaitingFirstFrame)
+        {
+            _externalFeedAwaitingFirstFrame = false;
+            RunOnUiThread(() => State = DeckPlaybackState.Playing);
         }
 
         var tightStrideBytes = width * 4;

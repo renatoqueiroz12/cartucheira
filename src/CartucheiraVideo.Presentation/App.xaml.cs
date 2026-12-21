@@ -198,7 +198,23 @@ public partial class App : Application
         // RESTAURADA esta opcao. O "picotando em alguns momentos" ORIGINAL (relatado ja COM esta
         // opcao ativa, antes da v1.0.73) continua SEM explicacao — e um problema genuinamente
         // separado, que nao deve ser investigado mexendo nesta opcao de novo.
-        _libVlc = new LibVLC("--verbose=2", "--file-logging", $"--logfile={libVlcLogPath}", "--avcodec-hw=none", "--vout=direct3d9", "--avcodec-threads=1");
+        // Correção pós-entrega (v1.0.130, 2026-12-21): usuário reportou que um cartucho de IMAGEM
+        // (PNG) "pisca" ciclicamente entre a imagem e a arte de fundo, voltando sozinho pra imagem
+        // depois — sem nenhum Stop/Play manual no meio. Causa raiz: o LibVLC trata uma imagem como um
+        // "vídeo" de duração FIXA — por padrão, 10 segundos (opção nativa "--image-duration",
+        // documentada na própria libvlc, nunca configurada neste projeto até agora) — depois dos quais
+        // ele dispara EndReached sozinho, exatamente como se um vídeo de verdade tivesse terminado.
+        // Com Loop ligado no cartucho (comum pra uma imagem, que deve ficar na tela indefinidamente),
+        // Engine.PlaybackEngine.OnEndReached reatribui a Media e chama Play() de novo pra reiniciar o
+        // loop — reatribuir a Media nesse meio tempo dispara um ciclo Stopped→Playing (religando e
+        // desligando a arte de fundo a cada ciclo, ver DeckViewModel.UpdateBackgroundArtIdleSender),
+        // visível como o "pisca e volta" relatado, se repetindo a cada ~10s enquanto a imagem continua
+        // em loop. "--image-duration=-1" (infinito, documentado na própria libvlc) elimina esse fim
+        // artificial por completo — uma imagem carregada passa a ficar na tela indefinidamente, até um
+        // Stop/troca de cartucho manual, exatamente como um vídeo real já se comporta (nunca "termina"
+        // sozinho antes do operador decidir). Opção global, sem custo pra vídeo normal (arquivos de
+        // vídeo têm sua própria duração real, nunca usam este valor).
+        _libVlc = new LibVLC("--verbose=2", "--file-logging", $"--logfile={libVlcLogPath}", "--avcodec-hw=none", "--vout=direct3d9", "--avcodec-threads=1", "--image-duration=-1");
 
         _mainViewModel = new MainViewModel(_libVlc);
         var mainWindow = new MainWindow(_mainViewModel);

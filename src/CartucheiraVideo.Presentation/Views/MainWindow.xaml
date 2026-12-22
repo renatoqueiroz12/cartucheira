@@ -218,10 +218,37 @@
                                 pelo cartucho sozinho) muda de cor pra vermelho (Brush.OnAir, mesma
                                 cor já usada no indicador ON AIR do Deck) — pedido do usuário. Antes
                                 (Sprint Cartucheira) era só uma borda verde.
+
+                                Correção pós-entrega (v1.0.131, 2026-12-22): usuário pediu que a
+                                troca de cartucho (Vídeos) ficasse instantânea, sem mostrar a imagem
+                                padrão de fundo entre um e outro (ver DeckViewModel.
+                                SuppressIdleBackgroundArtUntilPlaying) — e sugeriu, como compensação
+                                visual, que o cartucho no ar fique PISCANDO, pra deixar claro pro
+                                operador qual está realmente tocando (já que a tela não "avisa" mais
+                                com o flash da arte de fundo). EnterActions/ExitActions abaixo
+                                iniciam/param um Storyboard que pisca a Opacity do próprio PadBorder
+                                (1.0 ⇄ 0.55, meio segundo e meio por fase, looping infinito) enquanto
+                                IsPlaying for verdadeiro — some sozinho assim que IsPlaying virar
+                                falso (StopStoryboard reverte pro valor do Setter logo abaixo, que
+                                continua valendo enquanto a trigger estiver ativa). Aplicado no Style
+                                COMPARTILHADO (Theme.PadButton) — pisca em QUALQUER cartucho no ar,
+                                não só em Vídeos (Vinhetas/Trilhas também, mesmo "selo" visual de "no
+                                ar" de sempre, só que agora piscando).
                             -->
                             <DataTrigger Binding="{Binding IsPlaying}" Value="True">
                                 <Setter TargetName="PadBorder" Property="Background" Value="{DynamicResource Brush.OnAir}" />
                                 <Setter TargetName="PadBorder" Property="Opacity" Value="1" />
+                                <DataTrigger.EnterActions>
+                                    <BeginStoryboard x:Name="OnAirBlinkStoryboard">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="PadBorder" Storyboard.TargetProperty="Opacity"
+                                                             From="1.0" To="0.55" Duration="0:0:0.6" AutoReverse="True" RepeatBehavior="Forever" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </DataTrigger.EnterActions>
+                                <DataTrigger.ExitActions>
+                                    <StopStoryboard BeginStoryboardName="OnAirBlinkStoryboard" />
+                                </DataTrigger.ExitActions>
                             </DataTrigger>
                             <!--
                                 Sprint Cartucheira 2, parte 2 (2026-08-10): destaque de seleção

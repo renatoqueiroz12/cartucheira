@@ -526,13 +526,17 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        // Correção pós-entrega (v1.0.129, 2026-12-21): usuário reportou a arte de fundo "piscando"
-        // antes do vídeo aparecer — Load() sempre reseta pro estado Cue primeiro (liga a arte de
-        // fundo), que só é desligada de novo um instante depois, quando o Play abaixo realmente
-        // começa a tocar (evento assíncrono do LibVLC). Como aqui Load+Play SEMPRE andam juntos, no
-        // mesmo clique, avisa o Deck pra pular essa religada momentânea da arte de fundo — ver
-        // comentário completo em DeckViewModel.SuppressNextIdleBackgroundArtRefresh.
-        _outputChannel.SuppressNextIdleBackgroundArtRefresh();
+        // Correção pós-entrega (v1.0.129, 2026-12-21; v1.0.131, 2026-12-22): usuário reportou a arte
+        // de fundo "piscando" antes do vídeo aparecer — Load() sempre reseta pro estado Cue primeiro
+        // (liga a arte de fundo), que só é desligada de novo um instante depois, quando o Play abaixo
+        // realmente começa a tocar (evento assíncrono do LibVLC). Como aqui Load+Play SEMPRE andam
+        // juntos, no mesmo clique, avisa o Deck pra pular qualquer religada indevida da arte de fundo
+        // até a transição REAL pra Playing acontecer — ver comentário completo em
+        // DeckViewModel.SuppressIdleBackgroundArtUntilPlaying (inclui o diagnóstico da v1.0.131: um
+        // Stopped nativo tardio, disparado pela própria troca de Media do Engine ao carregar um
+        // cartucho novo por cima de um que já estava tocando, podia religar a arte de fundo por um
+        // instante entre dois cartuchos — não só no Play isolado já coberto pela v1.0.129).
+        _outputChannel.SuppressIdleBackgroundArtUntilPlaying();
         _outputChannel.Load(pad.FilePath);
         SyncLoopState(pad);
 
@@ -541,8 +545,9 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
             // A supressão acima só teria efeito nenhum visível se o Play abaixo realmente acontecesse
             // — como ele NÃO vai acontecer neste ramo (arquivo recusado/corrompido), a arte de fundo
             // precisa ser reavaliada explicitamente aqui, senão este Deck ficaria "preso" em Cue sem
-            // nenhuma arte de fundo aparecendo (a supressão já foi consumida, nada mais vai religá-la).
-            _outputChannel.RefreshBackgroundArt();
+            // nenhuma arte de fundo aparecendo (desde a v1.0.131 a supressão não é mais de uso único —
+            // nunca se desarmaria sozinha neste ramo, já que o Play esperado nunca vai acontecer).
+            _outputChannel.CancelIdleBackgroundArtUntilPlayingSuppression();
             _onStatus($"\"{pad.Name}\" não pôde ser carregado no canal de Vídeos ({Name}).");
             return;
         }
@@ -631,6 +636,16 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
         {
             return;
         }
+
+        // Correção pós-entrega (v1.0.131, 2026-12-22): caso raro, mas possível — operador clica de
+        // novo no MESMO cartucho (pra pará-lo) tão rápido que o evento Playing do Play anterior ainda
+        // não tinha chegado, com DeckViewModel.SuppressIdleBackgroundArtUntilPlaying ainda ligada (ver
+        // comentário completo dela). Sem desarmar aqui, o ResetToCue disparado pelo StopCommand/
+        // EndExternalFeed abaixo ficaria com a arte de fundo suprimida por engano bem na hora em que o
+        // usuário quer vê-la. Chamado incondicionalmente (nunca atrapalha o caso comum, onde a flag já
+        // está desarmada há tempos) — sem efeito visível enquanto o Deck ainda está Playing (o Stop de
+        // verdade, abaixo, é quem decide o estado final).
+        _outputChannel.CancelIdleBackgroundArtUntilPlayingSuppression();
 
         // Sprint NDI-Receptor (2026-12-20): um cartucho de fonte NDI nunca passou pelo
         // _outputChannel.Load/PlayCommand normais (ver PlayNdiPad) — StopCommand.CanExecute até

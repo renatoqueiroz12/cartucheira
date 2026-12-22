@@ -263,9 +263,10 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
     /// tamanho fixo do canvas; um quadro de origem com resolução DIFERENTE (só pode acontecer com uma
     /// fonte NDI recebida — vídeo de arquivo e arte de fundo sempre usam o tamanho fixo) é convertido
     /// primeiro em <see cref="_screenOutputBgraNativeBuffer"/> (tamanho nativo) e então reamostrado
-    /// pra este buffer via <see cref="ResizeBgra32NearestNeighbor"/>, garantindo que o canvas inteiro
-    /// seja sempre reescrito por completo (elimina também o outro sintoma relatado, pixels antigos
-    /// "piscando" nas bordas não cobertas por um quadro NDI menor que o canvas).
+    /// pra este buffer via <see cref="ResizeBgra32Bilinear"/> (bilinear desde a v1.0.131 — era vizinho
+    /// mais próximo antes), garantindo que o canvas inteiro seja sempre reescrito por completo (elimina
+    /// também o outro sintoma relatado, pixels antigos "piscando" nas bordas não cobertas por um quadro
+    /// NDI menor que o canvas).
     /// </summary>
     private byte[]? _screenOutputBgraBuffer;
 
@@ -353,15 +354,45 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
     /// como um "flash" da arte de fundo antes do vídeo aparecer.
     ///
     /// Esta flag deixa <see cref="VideoBankViewModel.PlayPad"/> (o ÚNICO chamador que sempre faz
-    /// Load+Play juntos, no mesmo clique, nunca um sem o outro) avisar, só UMA vez, que o próximo
-    /// <see cref="ResetToCue"/> não deve mexer na arte de fundo — porque um Play de verdade já vem a
-    /// seguir, na mesma chamada. Nunca usada pelo carregamento do Modo Automático (que nunca chama
-    /// <see cref="SuppressNextIdleBackgroundArtRefresh"/>) — esse caminho continua mostrando a arte de
-    /// fundo normalmente entre o carregar e o Play manual, sem nenhuma mudança de comportamento.
-    /// Consumida (volta a falso) na primeira vez que <see cref="UpdateBackgroundArtIdleSender"/> rodar
-    /// depois de ligada — nunca fica "presa" ligada por engano.
+    /// Load+Play juntos, no mesmo clique, nunca um sem o outro) avisar que nenhum <see cref="ResetToCue"/>
+    /// que aconteça daqui até o Play de verdade começar deve mexer na arte de fundo — porque um Play de
+    /// verdade já vem a seguir, na mesma chamada. Nunca usada pelo carregamento do Modo Automático (que
+    /// nunca chama <see cref="SuppressIdleBackgroundArtUntilPlaying"/>) — esse caminho continua
+    /// mostrando a arte de fundo normalmente entre o carregar e o Play manual, sem nenhuma mudança de
+    /// comportamento.
+    ///
+    /// Correção pós-entrega (v1.0.131, 2026-12-22): usuário reportou um flash da arte de fundo também
+    /// ao trocar DIRETAMENTE de um cartucho tocando pra outro (não só no Play isolado já coberto pela
+    /// v1.0.129) — "dei play em um, qd dou play em outro ele tenta colocar a imagem padrão de fundo e
+    /// aí ir pro outro". Causa raiz: até a v1.0.130, esta flag era consumida (volta a falso) na
+    /// PRIMEIRA vez que <see cref="UpdateBackgroundArtIdleSender"/> rodasse — exatamente a chamada
+    /// SÍNCRONA que o próprio <see cref="Load"/> já faz, dentro do seu <see cref="ResetToCue"/> inicial.
+    /// Só que <see cref="Engine.PlaybackEngine.Load"/> reatribui <c>_mediaPlayer.Media</c> enquanto o
+    /// player ainda está tocando o cartucho ANTERIOR — e, como já confirmado pela correção do PNG em
+    /// loop (v1.0.130), reatribuir <c>Media</c> num player que já está tocando aciona um evento NATIVO
+    /// <c>Stopped</c> dentro do próprio LibVLC, disparado numa thread interna, de forma ASSÍNCRONA (sem
+    /// horário garantido). Esse <c>Stopped</c> tardio chega em <see cref="OnEngineStateChanged"/> →
+    /// <see cref="ResetToCue"/> DEPOIS que a flag (de uso único) já tinha sido consumida pela chamada
+    /// síncrona de dentro do próprio <see cref="Load"/> — e, se chegar DEPOIS do evento real
+    /// <c>Playing</c> do cartucho novo já ter ligado o Deck, essa segunda chamada (sem supressão
+    /// nenhuma mais) religava a arte de fundo de verdade por um instante, exatamente o "pisca entre os
+    /// dois" relatado.
+    ///
+    /// Corrigido trocando o desarme de "consumida no primeiro uso" pra "persiste até a transição REAL
+    /// pra Playing acontecer" (ver o setter de <see cref="State"/>, que zera esta flag quando
+    /// <c>value == DeckPlaybackState.Playing</c>) — qualquer <see cref="ResetToCue"/> espúrio no meio do
+    /// caminho (um ou vários, nunca importa quantos) fica suprimido até lá, sem nenhuma janela de
+    /// "primeira consumida, segunda já desprotegida". Isso também exige desarmar a flag explicitamente
+    /// nos dois pontos onde a transição real pra Playing NUNCA vai acontecer — senão ela ficaria presa
+    /// ligada pra sempre: (a) <see cref="CancelIdleBackgroundArtUntilPlayingSuppression"/>, chamado pelo
+    /// próprio <see cref="VideoBankViewModel.PlayPad"/> quando o arquivo é recusado/corrompido (mesma
+    /// rede de segurança já existente desde a v1.0.129, só reescrita pra também desarmar esta flag); (b)
+    /// o mesmo método, chamado no início de <see cref="VideoBankViewModel.Stop"/> — cobre o caso raro de
+    /// o operador clicar de novo no MESMO cartucho (pra pará-lo) tão rápido que o evento <c>Playing</c>
+    /// do Play anterior ainda não tenha chegado; sem isso, o Stop ficaria com a arte de fundo suprimida
+    /// por engano justo quando o usuário queria vê-la.
     /// </summary>
-    private bool _suppressNextIdleBackgroundArtRefresh;
+    private bool _suppressIdleBackgroundArtUntilPlaying;
 
     /// <summary>
     /// Sprint Preview-Isolado (2026-08-15): verdadeiro enquanto a reprodução em andamento foi
@@ -791,6 +822,17 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
         {
             if (SetProperty(ref _state, value))
             {
+                // Correção pós-entrega (v1.0.131, 2026-12-22): ver comentário completo de
+                // _suppressIdleBackgroundArtUntilPlaying — a supressão persiste através de qualquer
+                // ResetToCue espúrio (inclusive um Stopped nativo tardio disparado pela própria troca
+                // de Media do Engine.PlaybackEngine.Load) até a transição REAL pra Playing acontecer,
+                // que é justamente aqui. A partir deste ponto, qualquer novo Cue/Stopped/Finished (um
+                // Stop de verdade, o fim do vídeo) volta a mostrar a arte de fundo normalmente.
+                if (value == DeckPlaybackState.Playing)
+                {
+                    _suppressIdleBackgroundArtUntilPlaying = false;
+                }
+
                 OnPropertyChanged(nameof(IsPlaying));
                 OnPropertyChanged(nameof(IsPaused));
                 OnPropertyChanged(nameof(IsError));
@@ -1866,7 +1908,7 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
     /// ver <see cref="FeedExternalVideoFrame"/>) — garante que <see cref="_screenOutputBgraBuffer"/>
     /// esteja no tamanho FIXO do canvas (copiando direto se <paramref name="sourceBgra"/> já for ESSE
     /// mesmo buffer — caminho rápido, vídeo de arquivo — ou reamostrando via
-    /// <see cref="ResizeBgra32NearestNeighbor"/> se as dimensões não baterem — fonte NDI de resolução
+    /// <see cref="ResizeBgra32Bilinear"/> se as dimensões não baterem — fonte NDI de resolução
     /// diferente) e despacha a escrita no <see cref="WriteableBitmap"/> compartilhado pra UI thread,
     /// com o mesmo descarte de quadro (<see cref="_screenFrameInFlight"/>) de sempre. Chamador já deve
     /// ter confirmado <see cref="Core.Deck.SendToScreens"/>/<see cref="_screenOutputWindows"/> e
@@ -1894,7 +1936,10 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
                 // Elimina o sintoma "pisca com a imagem/vídeo anterior" (pixels antigos que ficavam
                 // visíveis nas bordas não cobertas por um quadro menor que o canvas) — o canvas
                 // INTEIRO é sempre reescrito por completo, nunca só um retângulo do tamanho nativo.
-                ResizeBgra32NearestNeighbor(sourceBgra, sourceWidth, sourceHeight, _screenOutputBgraBuffer, canvasWidth, canvasHeight);
+                // Correção pós-entrega (v1.0.131, 2026-12-22): ver comentário completo de
+                // ResizeBgra32Bilinear — trocado de vizinho mais próximo pra bilinear, pedido explícito
+                // do usuário ("o NDI... ta numa qualidade bem ruim de imagem qd vai para as telas").
+                ResizeBgra32Bilinear(sourceBgra, sourceWidth, sourceHeight, _screenOutputBgraBuffer, canvasWidth, canvasHeight);
             }
         }
 
@@ -1932,53 +1977,120 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
-    /// Correção pós-entrega (v1.0.127, 2026-12-21): reamostra <paramref name="src"/> (BGRA32,
-    /// <paramref name="srcWidth"/> x <paramref name="srcHeight"/>, passo de linha fixo
-    /// <c>srcWidth * 4</c>) pra <paramref name="dest"/> (BGRA32, <paramref name="destWidth"/> x
-    /// <paramref name="destHeight"/>, mesmo passo de linha fixo sem padding), usando vizinho mais
-    /// próximo (nearest neighbor) — usado por <see cref="DispatchBgra32FrameToScreens"/> quando uma
-    /// origem (quase sempre uma fonte NDI recebida) tem resolução NATIVA diferente do canvas fixo
-    /// deste projeto
+    /// Correção pós-entrega (v1.0.127, 2026-12-21; trocado de vizinho mais próximo pra bilinear na
+    /// v1.0.131, 2026-12-22): reamostra <paramref name="src"/> (BGRA32, <paramref name="srcWidth"/> x
+    /// <paramref name="srcHeight"/>, passo de linha fixo <c>srcWidth * 4</c>) pra <paramref name="dest"/>
+    /// (BGRA32, <paramref name="destWidth"/> x <paramref name="destHeight"/>, mesmo passo de linha fixo
+    /// sem padding) — usado por <see cref="DispatchBgra32FrameToScreens"/> quando uma origem (quase
+    /// sempre uma fonte NDI recebida) tem resolução NATIVA diferente do canvas fixo deste projeto
     /// (<see cref="BackgroundArtRenderer.FrameWidth"/> x <see cref="BackgroundArtRenderer.FrameHeight"/>).
-    /// Decisão deliberada por vizinho mais próximo (não bilinear/bicúbico): é o jeito mais simples e
-    /// barato de garantir que o canvas INTEIRO seja sempre completamente reescrito a cada quadro —
-    /// o objetivo aqui é eliminar pixels antigos (de um quadro anterior, de tamanho diferente) que
-    /// ficavam visíveis nas bordas não cobertas, não produzir a melhor qualidade visual possível
-    /// (uma fonte NDI com resolução diferente do canvas já é um caso de borda, não o caminho
-    /// principal de vídeo de arquivo). <paramref name="dest"/> é sempre completamente escrito, mesmo
-    /// quando <paramref name="src"/> é menor que <paramref name="dest"/> em alguma dimensão.
+    ///
+    /// Até a v1.0.130, usava vizinho mais próximo — decisão original deliberada por ser o jeito mais
+    /// simples e barato de garantir que o canvas INTEIRO fosse sempre completamente reescrito a cada
+    /// quadro (o objetivo na v1.0.127 era eliminar pixels antigos de um quadro anterior de tamanho
+    /// diferente, não qualidade visual). Usuário testou de verdade e reportou, em 2026-12-22: "o NDI...
+    /// ta numa qualidade bem ruim de imagem qd vai para as telas" — causa raiz: vizinho mais próximo
+    /// simplesmente REPETE o pixel de origem mais perto pra cada pixel de destino, sem nenhuma
+    /// suavização, produzindo um resultado visivelmente em blocos/serrilhado sempre que a fonte NDI
+    /// (comum ter resolução diferente de 1920x1080, o canvas fixo deste projeto) precisasse ser
+    /// redimensionada — justamente o caminho usado por TODA fonte NDI recebida mostrada nas Telas com
+    /// resolução diferente do canvas (o NDI-out/vMix nunca passa por aqui — reenvia sempre a resolução
+    /// NATIVA do quadro recebido, sem redimensionar nada, ver <see cref="FeedExternalVideoFrame"/>; só
+    /// as Telas, que exigem um <see cref="WriteableBitmap"/> de tamanho fixo, precisam reamostrar).
+    ///
+    /// Corrigido trocando pra interpolação BILINEAR: cada pixel de destino agora é uma média ponderada
+    /// dos QUATRO pixels de origem mais próximos (não só uma cópia do mais próximo), suavizando a
+    /// transição entre eles — resultado padrão da indústria pra redimensionar vídeo/imagem em tempo
+    /// real, bom equilíbrio entre qualidade visual e custo computacional (ao contrário de
+    /// bicúbica/Lanczos, mais caras e sem ganho perceptível pra este caso de uso). As coordenadas de X
+    /// são pré-calculadas uma única vez (<paramref name="destWidth"/> entradas, reaproveitadas por
+    /// TODAS as linhas) em vez de recalculadas a cada pixel — único cuidado de performance adicionado,
+    /// já que isto roda por quadro na thread de captura do NDI. Mantém a MESMA garantia da v1.0.127:
+    /// <paramref name="dest"/> é sempre completamente escrito, mesmo quando <paramref name="src"/> é
+    /// menor que <paramref name="dest"/> em alguma dimensão — elimina pixels antigos nas bordas.
     /// </summary>
-    private static void ResizeBgra32NearestNeighbor(byte[] src, int srcWidth, int srcHeight, byte[] dest, int destWidth, int destHeight)
+    private static void ResizeBgra32Bilinear(byte[] src, int srcWidth, int srcHeight, byte[] dest, int destWidth, int destHeight)
     {
         var srcStrideBytes = srcWidth * 4;
         var destStrideBytes = destWidth * 4;
 
-        for (var destY = 0; destY < destHeight; destY++)
+        // Pré-calculado uma única vez por eixo X (nunca por pixel) — o eixo X não depende de destY,
+        // então os mesmos três valores por coluna de destino servem pra TODAS as linhas.
+        var srcX0 = new int[destWidth];
+        var srcX1 = new int[destWidth];
+        var fracX = new float[destWidth];
+
+        for (var destX = 0; destX < destWidth; destX++)
         {
-            var srcY = destY * srcHeight / destHeight;
-            if (srcY >= srcHeight)
+            var srcXf = ((destX + 0.5f) * srcWidth / destWidth) - 0.5f;
+            if (srcXf < 0f)
             {
-                srcY = srcHeight - 1;
+                srcXf = 0f;
             }
 
-            var srcRowOffset = srcY * srcStrideBytes;
+            var x0 = (int)srcXf;
+            if (x0 > srcWidth - 1)
+            {
+                x0 = srcWidth - 1;
+            }
+
+            var x1 = x0 + 1;
+            if (x1 > srcWidth - 1)
+            {
+                x1 = srcWidth - 1;
+            }
+
+            srcX0[destX] = x0;
+            srcX1[destX] = x1;
+            fracX[destX] = srcXf - x0;
+        }
+
+        for (var destY = 0; destY < destHeight; destY++)
+        {
+            var srcYf = ((destY + 0.5f) * srcHeight / destHeight) - 0.5f;
+            if (srcYf < 0f)
+            {
+                srcYf = 0f;
+            }
+
+            var y0 = (int)srcYf;
+            if (y0 > srcHeight - 1)
+            {
+                y0 = srcHeight - 1;
+            }
+
+            var y1 = y0 + 1;
+            if (y1 > srcHeight - 1)
+            {
+                y1 = srcHeight - 1;
+            }
+
+            var fracY = srcYf - y0;
+
+            var srcRowOffset0 = y0 * srcStrideBytes;
+            var srcRowOffset1 = y1 * srcStrideBytes;
             var destRowOffset = destY * destStrideBytes;
 
             for (var destX = 0; destX < destWidth; destX++)
             {
-                var srcX = destX * srcWidth / destWidth;
-                if (srcX >= srcWidth)
-                {
-                    srcX = srcWidth - 1;
-                }
+                var x0 = srcX0[destX];
+                var x1 = srcX1[destX];
+                var fx = fracX[destX];
 
-                var srcOffset = srcRowOffset + (srcX * 4);
+                var offset00 = srcRowOffset0 + (x0 * 4);
+                var offset10 = srcRowOffset0 + (x1 * 4);
+                var offset01 = srcRowOffset1 + (x0 * 4);
+                var offset11 = srcRowOffset1 + (x1 * 4);
                 var destOffset = destRowOffset + (destX * 4);
 
-                dest[destOffset + 0] = src[srcOffset + 0];
-                dest[destOffset + 1] = src[srcOffset + 1];
-                dest[destOffset + 2] = src[srcOffset + 2];
-                dest[destOffset + 3] = src[srcOffset + 3];
+                for (var channel = 0; channel < 4; channel++)
+                {
+                    var top = src[offset00 + channel] + ((src[offset10 + channel] - src[offset00 + channel]) * fx);
+                    var bottom = src[offset01 + channel] + ((src[offset11 + channel] - src[offset01 + channel]) * fx);
+                    var value = top + ((bottom - top) * fracY);
+
+                    dest[destOffset + channel] = (byte)(value + 0.5f);
+                }
             }
         }
     }
@@ -2013,13 +2125,17 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
     /// </summary>
     private void UpdateBackgroundArtIdleSender()
     {
-        // Correção pós-entrega (v1.0.129, 2026-12-21): ver comentário completo de
-        // _suppressNextIdleBackgroundArtRefresh — consome a flag (volta a falso) e sai sem mexer em
-        // nada, deixando a arte de fundo exatamente como estava (tipicamente desligada, vindo de um
-        // Play anterior) até o próximo Play de verdade decidir o estado final.
-        if (_suppressNextIdleBackgroundArtRefresh)
+        // Correção pós-entrega (v1.0.129, 2026-12-21; v1.0.131, 2026-12-22): ver comentário completo
+        // de _suppressIdleBackgroundArtUntilPlaying — enquanto ligada E o Deck estiver numa situação
+        // que mostraria a arte de fundo, sai sem mexer em nada, deixando a arte de fundo exatamente
+        // como estava (tipicamente desligada, vindo do Play anterior). Desde a v1.0.131, NÃO consome
+        // mais a flag aqui — pode haver mais de um ResetToCue espúrio nesta janela (um Stopped nativo
+        // tardio, disparado pela própria troca de Media do Engine) antes da transição REAL pra Playing
+        // finalmente desarmar a flag (ver setter de State). Checa IsBackgroundArtIdleState aqui (não
+        // só confia no chamador) porque a flag não deve suprimir um desligamento normal da arte de
+        // fundo (Playing de verdade) — só uma religada indevida dela.
+        if (_suppressIdleBackgroundArtUntilPlaying && IsBackgroundArtIdleState(State))
         {
-            _suppressNextIdleBackgroundArtRefresh = false;
             return;
         }
 
@@ -2180,14 +2296,36 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
     public void RefreshBackgroundArt() => UpdateBackgroundArtIdleSender();
 
     /// <summary>
-    /// Correção pós-entrega (v1.0.129, 2026-12-21): ver comentário completo de
-    /// <see cref="_suppressNextIdleBackgroundArtRefresh"/> pro diagnóstico/motivo inteiro. Chamado por
-    /// <see cref="VideoBankViewModel.PlayPad"/> imediatamente ANTES de <see cref="Load"/>, só quando um
-    /// Play de verdade vem logo em seguida na MESMA chamada — nunca pelo carregamento do Modo
-    /// Automático (que não chama isto, e por isso continua mostrando a arte de fundo normalmente entre
-    /// carregar e o Play manual).
+    /// Correção pós-entrega (v1.0.129, 2026-12-21; semântica estendida na v1.0.131, 2026-12-22) — ver
+    /// comentário completo de <see cref="_suppressIdleBackgroundArtUntilPlaying"/> pro diagnóstico/
+    /// motivo inteiro. Chamado por <see cref="VideoBankViewModel.PlayPad"/> imediatamente ANTES de
+    /// <see cref="Load"/>, só quando um Play de verdade vem logo em seguida na MESMA chamada — nunca
+    /// pelo carregamento do Modo Automático (que não chama isto, e por isso continua mostrando a arte
+    /// de fundo normalmente entre carregar e o Play manual). Desde a v1.0.131, a supressão não é mais
+    /// de uso único: persiste através de qualquer <see cref="ResetToCue"/> espúrio até a transição REAL
+    /// pra Playing (ver setter de <see cref="State"/>) — por isso quem chama isto também precisa
+    /// garantir que, se o Play esperado não acontecer, <see cref="CancelIdleBackgroundArtUntilPlayingSuppression"/>
+    /// seja chamado pra desarmar a flag manualmente (senão ela ficaria presa ligada pra sempre).
     /// </summary>
-    public void SuppressNextIdleBackgroundArtRefresh() => _suppressNextIdleBackgroundArtRefresh = true;
+    public void SuppressIdleBackgroundArtUntilPlaying() => _suppressIdleBackgroundArtUntilPlaying = true;
+
+    /// <summary>
+    /// Correção pós-entrega (v1.0.131, 2026-12-22): contraparte de
+    /// <see cref="SuppressIdleBackgroundArtUntilPlaying"/> pros dois casos em que a transição real pra
+    /// Playing NUNCA vai acontecer (e a flag ficaria presa ligada pra sempre se não fosse desarmada
+    /// manualmente): (a) <see cref="VideoBankViewModel.PlayPad"/>, quando o arquivo é recusado/
+    /// corrompido logo após o Load (mesma rede de segurança da v1.0.129, agora também desarmando esta
+    /// flag); (b) <see cref="VideoBankViewModel.Stop"/>, cobrindo o caso raro do operador clicar de novo
+    /// no MESMO cartucho pra pará-lo antes do evento Playing do Play anterior ter chegado — sem isto, o
+    /// Stop ficaria com a arte de fundo suprimida por engano bem na hora em que o usuário quer vê-la.
+    /// Desarma a flag e reavalia a arte de fundo na hora (equivalente a <see cref="RefreshBackgroundArt"/>,
+    /// mas garantindo que a flag não bloqueie essa reavaliação).
+    /// </summary>
+    public void CancelIdleBackgroundArtUntilPlayingSuppression()
+    {
+        _suppressIdleBackgroundArtUntilPlaying = false;
+        UpdateBackgroundArtIdleSender();
+    }
 
     /// <summary>
     /// Sprint Telas-Saida-Direta (2026-11-10): abre/fecha as <see cref="ScreenOutputWindow"/> deste

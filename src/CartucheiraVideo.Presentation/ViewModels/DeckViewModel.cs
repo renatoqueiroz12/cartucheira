@@ -85,7 +85,7 @@ namespace CartucheiraVideo.Presentation.ViewModels;
 ///
 /// Sprint Arte-de-Fundo (2026-11-10): quando <see cref="Core.Deck.UseBackgroundArt"/> estiver
 /// ligado (aba Resolume da Configuração deste Deck) e <see cref="State"/> estiver "parado"
-/// (Cue/Stopped/Finished — ver <see cref="IsBackgroundArtIdleState"/>), a saída NDI deste Deck
+/// (Cue/Stopped/Finished/Error desde a v1.0.132 — ver <see cref="IsBackgroundArtIdleState"/>), a saída NDI deste Deck
 /// passa a mandar continuamente a arte de fundo ATIVA (Configurações → Arte de Fundo,
 /// <see cref="BackgroundArtRenderer"/>) em vez de simplesmente parar de mandar quadro nenhum
 /// (comportamento de sempre antes desta sprint, ainda usado quando o toggle está desligado ou
@@ -828,7 +828,14 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
                 // de Media do Engine.PlaybackEngine.Load) até a transição REAL pra Playing acontecer,
                 // que é justamente aqui. A partir deste ponto, qualquer novo Cue/Stopped/Finished (um
                 // Stop de verdade, o fim do vídeo) volta a mostrar a arte de fundo normalmente.
-                if (value == DeckPlaybackState.Playing)
+                //
+                // Correção pós-entrega (v1.0.132, 2026-12-22): faltava cobrir o caso em que o Play
+                // de verdade NUNCA chega a acontecer porque o playback falha assincronamente antes
+                // disso (ver OnEngineError) — a flag ficava presa em true pra sempre (nenhum Cue/
+                // Stopped/Finished reativa a arte de fundo enquanto ela está ligada, e um Error nunca
+                // vira Playing). Agora Error também desarma a flag, igual Playing — um erro encerra
+                // em definitivo a espera por aquele Play que não vai vir.
+                if (value == DeckPlaybackState.Playing || value == DeckPlaybackState.Error)
                 {
                     _suppressIdleBackgroundArtUntilPlaying = false;
                 }
@@ -2095,8 +2102,19 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
         }
     }
 
+    /// <summary>
+    /// Correção pós-entrega (v1.0.132, 2026-12-22): <see cref="DeckPlaybackState.Error"/> passou a
+    /// contar como estado "ocioso" pra arte de fundo. Antes, um erro assíncrono de playback (arquivo
+    /// corrompido, falha de decodificação no meio do vídeo) deixava o Deck parado no meio do nada —
+    /// sem vídeo tocando, mas também sem a arte de fundo entrar — porque <see cref="Error"/> ficava de
+    /// fora desta lista. Resultado: o último quadro de vídeo antes do erro (ou, em casos mais graves,
+    /// um quadro corrompido/congelado) ficava preso pra sempre nas Telas e na saída NDI, já que nada
+    /// nunca mandava a arte de fundo pra substituí-lo. Incluir <see cref="DeckPlaybackState.Error"/>
+    /// aqui faz o Deck se comportar, pra fins de saída, exatamente como um Stop/Fim normal quando o
+    /// playback falha — a arte de fundo volta a aparecer.
+    /// </summary>
     private static bool IsBackgroundArtIdleState(DeckPlaybackState state) =>
-        state is DeckPlaybackState.Cue or DeckPlaybackState.Stopped or DeckPlaybackState.Finished;
+        state is DeckPlaybackState.Cue or DeckPlaybackState.Stopped or DeckPlaybackState.Finished or DeckPlaybackState.Error;
 
     /// <summary>
     /// Sprint Arte-de-Fundo (2026-11-10): decide se a saída NDI deste Deck deve estar mandando a

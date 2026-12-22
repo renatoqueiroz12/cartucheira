@@ -1401,6 +1401,25 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
 
     private void OnEngineStateChanged(object? sender, Engine.EngineStateChangedEventArgs e)
     {
+        // Correção pós-entrega (v1.0.133, 2026-12-22): ver comentário completo de
+        // _externalFeedActive/BeginExternalFeed — enquanto uma fonte NDI está ativa neste Deck, o
+        // _engine/_mediaPlayer de ARQUIVO (o mesmo usado antes, no caso comum de trocar de um vídeo de
+        // arquivo direto pra um cartucho NDI no mesmo canal) não foi de fato "desligado" de verdade —
+        // _engine.Stop() é deliberadamente síncrono (Pause+rewind, nunca Stop nativo, por causa do
+        // histórico de crashes já documentado alhures), então eventos nativos assíncronos AINDA
+        // pendentes dele (Stopped, Paused, um Error de fim de arquivo, etc.) podem chegar DEPOIS do
+        // feed NDI já estar tocando, sequestrando State pra um valor incorreto e brigando com os
+        // quadros NDI ao vivo que continuam chegando por FeedExternalVideoFrame (cada um escrito
+        // direto nas Telas/NDI-out, sem olhar pra State) — produzindo exatamente o "fica piscando ou
+        // conflitando com a imagem de fundo" relatado pelo usuário. Ignorar QUALQUER evento nativo
+        // deste tipo enquanto o feed externo estiver ativo é a contraparte que faltava: Begin/
+        // EndExternalFeed já isolam o lado de SAÍDA (nunca chamam _engine.Play()/Stop() de verdade),
+        // mas a assinatura destes eventos nunca foi suspensa — ela ficava ouvindo o tempo todo.
+        if (_externalFeedActive)
+        {
+            return;
+        }
+
         switch (e.State)
         {
             case Engine.EnginePlaybackState.Playing:
@@ -1421,6 +1440,15 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
 
     private void OnEnginePositionChanged(object? sender, Engine.EnginePositionChangedEventArgs e)
     {
+        // Correção pós-entrega (v1.0.133, 2026-12-22): mesmo motivo do guard em
+        // OnEngineStateChanged — ver comentário completo lá. Sem isto, uma posição/duração tardia do
+        // arquivo anterior sobrescreveria os rótulos "AO VIVO" (ver BeginExternalFeed) com um tempo
+        // real que não tem nada a ver com a fonte NDI atual.
+        if (_externalFeedActive)
+        {
+            return;
+        }
+
         RunOnUiThread(() =>
         {
             _duration = e.Duration;
@@ -1513,6 +1541,16 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
 
     private void OnEngineMediaEnded(object? sender, EventArgs e)
     {
+        // Correção pós-entrega (v1.0.133, 2026-12-22): mesmo motivo do guard em
+        // OnEngineStateChanged — ver comentário completo lá e de _externalFeedActive. Um "fim de
+        // arquivo" tardio do _mediaPlayer de arquivo anterior, chegando depois de uma fonte NDI já
+        // estar tocando neste Deck, não pode disparar Finished nem os callbacks de fim (_onMediaEnded/
+        // _onPreviewEnd) — nada daquilo é real nesse momento.
+        if (_externalFeedActive)
+        {
+            return;
+        }
+
         RunOnUiThread(() =>
         {
             State = DeckPlaybackState.Finished;
@@ -1539,6 +1577,16 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
 
     private void OnEngineError(object? sender, string message)
     {
+        // Correção pós-entrega (v1.0.133, 2026-12-22): mesmo motivo do guard em
+        // OnEngineStateChanged — ver comentário completo lá e de _externalFeedActive. Um erro
+        // assíncrono tardio do _mediaPlayer de arquivo anterior, chegando depois de uma fonte NDI já
+        // estar tocando neste Deck, não pode marcar este Deck como Error nem avisar o operador de um
+        // erro que não é real nesse momento (era do conteúdo anterior, já encerrado).
+        if (_externalFeedActive)
+        {
+            return;
+        }
+
         RunOnUiThread(() =>
         {
             State = DeckPlaybackState.Error;
@@ -1823,6 +1871,19 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
     /// </summary>
     private void OnEngineFrameReady(object? sender, Engine.EngineFrameReadyEventArgs e)
     {
+        // Correção pós-entrega (v1.0.133, 2026-12-22): mesmo motivo do guard em
+        // OnEngineStateChanged — ver comentário completo lá. Um quadro tardio do _mediaPlayer de
+        // arquivo anterior (já "parado" só por Pause+rewind, nunca Stop nativo de verdade — ver
+        // Engine.PlaybackEngine.Stop) podia continuar chegando por mais um instante depois de uma
+        // fonte NDI já estar tocando neste Deck, escrevendo por cima dos quadros NDI ao vivo direto no
+        // NDI-out/Telas — exatamente o "abre o último frame exibido de outra fonte" relatado ao parar
+        // a fonte NDI (o último quadro teimoso era literalmente do vídeo de arquivo anterior, não da
+        // fonte NDI nem da arte de fundo). Ignorado por completo enquanto o feed externo estiver ativo.
+        if (_externalFeedActive)
+        {
+            return;
+        }
+
         _ndiSender?.SendFrame(e.Data, e.Width, e.Height, e.StrideBytes);
         ForwardFrameToScreens(e);
     }
@@ -2593,6 +2654,14 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
     /// </summary>
     private void OnEngineAudioFrameReady(object? sender, Engine.EngineAudioFrameReadyEventArgs e)
     {
+        // Correção pós-entrega (v1.0.133, 2026-12-22): mesmo motivo do guard em OnEngineFrameReady —
+        // ver comentário completo lá. Áudio tardio do arquivo anterior não deve ser enviado por cima
+        // de uma fonte NDI ao vivo deste Deck.
+        if (_externalFeedActive)
+        {
+            return;
+        }
+
         if (!_audioNdiDiagnosticShown)
         {
             _audioNdiDiagnosticShown = true;

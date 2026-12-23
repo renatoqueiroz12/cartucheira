@@ -217,6 +217,36 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
     private bool _externalFeedAwaitingFirstFrame;
 
     /// <summary>
+    /// Correção pós-entrega (v1.0.134, 2026-12-22): usuário reportou que uma imagem (PNG) de um
+    /// cartucho pisca a arte de fundo e "volta pro png" logo depois de ser parada (clicar de novo no
+    /// mesmo cartucho, no painel Vídeos). Causa raiz: <see cref="Stop"/> (o método ligado a
+    /// <see cref="StopCommand"/>) chama <see cref="Engine.PlaybackEngine.Stop"/>, que — por nunca
+    /// chamar <c>_mediaPlayer.Stop()</c> nativo (fix v1.0.65, histórico de crash já documentado) —
+    /// implementa "parar" como <c>_mediaPlayer.Pause()</c> + rebobinar pra 0, e levanta manualmente
+    /// <c>StateChanged(Stopped)</c> logo em seguida. Só que esse <c>Pause()</c> interno TAMBÉM aciona o
+    /// evento nativo ASSÍNCRONO <c>_mediaPlayer.Paused</c> do próprio LibVLC (mesma classe de atraso já
+    /// confirmada várias vezes nesta sprint para Stopped/Error) — que chega DEPOIS do `Stopped`
+    /// síncrono já ter ligado a arte de fundo (<see cref="State"/> = Cue), sequestrando
+    /// <see cref="State"/> pra <see cref="DeckPlaybackState.Paused"/>. Como Paused NÃO está em
+    /// <see cref="IsBackgroundArtIdleState"/> (correto — um Pause de verdade, pelo botão de Pause do
+    /// Deck, deve manter o quadro congelado na tela, não reativar a arte de fundo), esse Paused
+    /// espúrio desliga a arte de fundo de novo e deixa visível o que quer que o LibVLC ainda estivesse
+    /// entregando num player pausado (tipicamente o próprio quadro da imagem) — exatamente o "pisca a
+    /// imagem padrão e volta pro png" relatado.
+    ///
+    /// No painel Vídeos (cartuchos), <see cref="PauseCommand"/> nunca é exposto/clicado (só Deck
+    /// 1/Deck 2 têm botão de Pause de verdade — ver "mockup v9 deck buttons" no MainWindow.xaml), então
+    /// QUALQUER evento nativo Paused chegando por esse canal é sempre espúrio. Esta flag distingue os
+    /// dois casos sem precisar saber de onde veio o clique: só fica <c>true</c> entre uma chamada real
+    /// a <see cref="Pause"/> (o método, ligado ao botão de Pause de verdade) e o próximo evento nativo
+    /// Paused — <see cref="OnEngineStateChanged"/> só honra a transição pra
+    /// <see cref="DeckPlaybackState.Paused"/> quando ela estiver ligada (e aí a consome, voltando a
+    /// falso); qualquer Paused chegando com ela desligada (como o eco espúrio do Pause() interno de
+    /// Stop()) é ignorado por completo, sem mexer em <see cref="State"/>.
+    /// </summary>
+    private bool _awaitingGenuinePauseConfirmation;
+
+    /// <summary>
     /// Sprint Telas-Saida-Direta (2026-11-10): uma <see cref="ScreenOutputWindow"/> aberta por
     /// monitor atualmente selecionado em <see cref="Core.Deck.ScreenOutputDeviceNames"/> (só quando
     /// <see cref="Core.Deck.SendToScreens"/> está ligado) — ver <see cref="RefreshScreenOutputs"/>
@@ -1262,6 +1292,10 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
 
     private void Pause()
     {
+        // Correção pós-entrega (v1.0.134, 2026-12-22): ver comentário completo de
+        // _awaitingGenuinePauseConfirmation — marca que o próximo evento nativo Paused é de verdade
+        // (veio de um clique real no botão de Pause), não um eco espúrio do Pause() interno de Stop().
+        _awaitingGenuinePauseConfirmation = true;
         _engine.Pause();
         _onPause(this);
     }
@@ -1426,7 +1460,15 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
                 RunOnUiThread(() => State = DeckPlaybackState.Playing);
                 break;
             case Engine.EnginePlaybackState.Paused:
-                RunOnUiThread(() => State = DeckPlaybackState.Paused);
+                // Correção pós-entrega (v1.0.134, 2026-12-22): ver comentário completo de
+                // _awaitingGenuinePauseConfirmation — um Paused nativo só é honrado se vier de um
+                // Pause() de verdade (botão de Pause clicado); qualquer outro é o eco espúrio do
+                // Pause() interno de Engine.PlaybackEngine.Stop() e é ignorado por completo.
+                if (_awaitingGenuinePauseConfirmation)
+                {
+                    _awaitingGenuinePauseConfirmation = false;
+                    RunOnUiThread(() => State = DeckPlaybackState.Paused);
+                }
                 break;
             case Engine.EnginePlaybackState.Stopped:
                 RunOnUiThread(ResetToCue);
@@ -1880,6 +1922,35 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
         // a fonte NDI (o último quadro teimoso era literalmente do vídeo de arquivo anterior, não da
         // fonte NDI nem da arte de fundo). Ignorado por completo enquanto o feed externo estiver ativo.
         if (_externalFeedActive)
+        {
+            return;
+        }
+
+        // Correção pós-entrega (v1.0.136, 2026-12-23): até aqui, NENHUM lugar deste método olhava pra
+        // State antes de escrever o quadro recebido direto na saída (NDI-out/Telas) — só o guard de
+        // _externalFeedActive acima, específico de NDI. A v1.0.134 corrigiu o PNG piscando ao parar
+        // supondo que a causa fosse só o evento nativo Paused espúrio (eco do Pause() interno de
+        // Engine.PlaybackEngine.Stop) sequestrando State — mas o usuário testou e o piscar continuou.
+        // Causa raiz real, mais profunda: Stop() também faz Time = 0 (rebobina) no _mediaPlayer/
+        // _framePlayer enquanto pausado — e um SEEK (mesmo pra um player pausado) é um gatilho
+        // documentado do próprio LibVLC/VLC pra re-renderizar e emitir UM NOVO QUADRO na posição de
+        // destino (comportamento normal de qualquer player de vídeo, usado por exemplo pra mostrar a
+        // miniatura certa ao arrastar uma barra de progresso pausada). Esse quadro chega aqui como um
+        // OnEngineFrameReady comum — não tem relação nenhuma com o evento Paused da v1.0.134 — e, sem
+        // nenhum guard de State, era escrito direto por cima da arte de fundo que o Stop() síncrono
+        // várias linhas atrás tinha acabado de ligar — exatamente o "pisca a imagem padrão e volta pro
+        // png do cartucho" relatado, mesmo com o fix da v1.0.134 em vigor.
+        //
+        // Correção: nenhum quadro de vídeo é repassado pra saída enquanto o Deck estiver num dos
+        // estados ociosos de IsBackgroundArtIdleState (Cue/Stopped/Finished/Error) — só Playing e
+        // Paused legitimamente têm um quadro de vídeo de verdade pra mostrar (Paused inclusive
+        // PRECISA continuar recebendo o quadro de um Seek enquanto pausado, senão a barra de progresso
+        // arrastada com o vídeo parado nunca atualizaria a imagem). Risco aceito e desprezível: se o
+        // primeiríssimo quadro de um Play novo chegar um instante antes do evento nativo Playing (que é
+        // quem muda State), esse quadro específico seria descartado — no pior caso, a arte de fundo
+        // continua visível por mais um quadro (alguns milissegundos), não um comportamento novo
+        // perceptível.
+        if (IsBackgroundArtIdleState(State))
         {
             return;
         }

@@ -1,10 +1,8 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
-using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
 using CartucheiraVideo.Core;
@@ -64,23 +62,20 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
     private readonly DeckViewModel _outputChannel;
 
     /// <summary>
-    /// Correção pós-entrega (v1.0.134, 2026-12-22, pedido explícito do usuário — "o Resolume
-    /// funciona perfeito... aqui fica bugando, demora um tempo"): antes deste ponto, este banco
-    /// mantinha só UM <c>NdiReceiver</c> por vez (<c>_ndiReceiver</c>), criado sob demanda na hora do
-    /// clique em <see cref="PlayNdiPad"/> — a conexão por nome na rede acontecia DEPOIS do clique,
-    /// explicando o atraso de alguns segundos relatado. Agora cada cartucho de fonte NDI do programa
-    /// aberto ganha seu próprio receptor PRÉ-CONECTADO (ver <see cref="PreconnectNdiPads"/>), mantido
-    /// vivo em segundo plano mesmo enquanto o cartucho não está no ar — ao clicar, a conexão já
-    /// existe, só falta ligar o canal de saída (<see cref="PlayNdiPad"/>). Troca de recurso aceita
-    /// deliberadamente (mais uma conexão de rede NDI aberta por cartucho cadastrado no programa,
-    /// mesmo fora do ar) em troca de troca instantânea entre fontes — mesma arquitetura que o
-    /// Resolume aparenta usar (nunca confirmada contra documentação oficial, mas consistente com como
-    /// switchers NDI normalmente operam). <see cref="ConcurrentDictionary{TKey,TValue}"/> porque a
-    /// pré-conexão roda em paralelo (uma <see cref="Task.Run(Action)"/> por fonte, nunca bloqueando a
-    /// UI thread), podendo inserir/remover concorrentemente com um clique manual na rede de segurança
-    /// de <see cref="EnsureNdiReceiverConnected"/>.
+    /// Correção pós-entrega (v1.0.136, 2026-12-23): REVERTIDO de volta pra este modelo de receptor
+    /// único, criado na hora do clique. A v1.0.135 tinha trocado isto por um
+    /// <c>ConcurrentDictionary</c> de receptores PRÉ-CONECTADOS em segundo plano (um por cartucho NDI
+    /// do programa aberto, mantido vivo mesmo fora do ar), tentando eliminar a demora de conexão
+    /// relatada pelo usuário comparando com o Resolume. O usuário testou e reportou que (a) a demora/
+    /// piscar do NDI continuou do mesmo jeito, e (b) a dashboard web passou a não encontrar mais
+    /// fontes NDI pra cadastrar — plausivelmente um efeito colateral de manter várias conexões de
+    /// vídeo NDI vivas continuamente (mais tráfego de rede constante pode interferir na descoberta por
+    /// mDNS que a dashboard usa, processo separado — SystemHost — mas na mesma rede/máquina). Como a
+    /// pré-conexão não entregou o ganho prometido E trouxe um efeito colateral real, revertida sem
+    /// meio-termo até haver uma abordagem diferente e confirmada. Ver comentário completo (histórico)
+    /// desta reversão em <c>arquitetura/sprint-2026-12-20-ndi-receptor.md</c>, seção v1.0.136.
     /// </summary>
-    private readonly ConcurrentDictionary<VtButtonViewModel, NdiReceiver> _preconnectedNdiReceivers = new();
+    private NdiReceiver? _ndiReceiver;
 
     private string _name;
     private string? _rootFolderPath;
@@ -304,14 +299,6 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
     public void Back()
     {
         Stop();
-
-        // Correção pós-entrega (v1.0.134, 2026-12-22): Stop() acima já encerrou/zerou NowPlaying, então
-        // nenhum receptor pré-conectado deste banco está mais no ar — seguro descartar todos ao sair
-        // do programa (eles pertencem só às fontes NDI deste programa específico; o próximo
-        // OpenProgram/LoadCartridgesFromDashboard pré-conecta de novo, do zero, pro programa que for
-        // aberto em seguida).
-        DisposeAllPreconnectedNdiReceivers();
-
         _currentProgramPath = null;
         _currentProgramId = null;
         CurrentProgramName = string.Empty;
@@ -424,18 +411,6 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
     /// </summary>
     private void LoadCartridgesFromDashboard(string programId, string programFolderPath)
     {
-        // Correção pós-entrega (v1.0.134, 2026-12-22): descarta os receptores pré-conectados do
-        // conjunto de cartuchos ANTERIOR antes de reconstruir a lista (cobre tanto abrir um programa
-        // diferente quanto o comando Recarregar no mesmo programa) — exceto o pad que estiver NO AR
-        // agora mesmo (NowPlaying), se houver: Reload() não para a reprodução antes de chamar este
-        // método (diferente de OpenProgram/Back, que já passam por Stop()), então descartar
-        // incondicionalmente aqui derrubaria uma fonte NDI tocando no meio de um simples Recarregar.
-        // Esse pad "órfão" (fora da lista nova de Buttons) fica preso tocando até o operador parar ou
-        // trocar de cartucho manualmente — mesma limitação que esta tela já tinha antes desta versão
-        // pra qualquer cartucho (o NowPlaying antigo nunca era re-sincronizado contra a lista
-        // recarregada).
-        DisposeAllPreconnectedNdiReceivers(exceptPad: NowPlaying);
-
         Buttons.Clear();
 
         if (string.IsNullOrWhiteSpace(_rootFolderPath))
@@ -492,11 +467,6 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
         }
 
         HasButtons = Buttons.Count > 0;
-
-        // Correção pós-entrega (v1.0.134, 2026-12-22): pré-conecta cada fonte NDI deste programa em
-        // segundo plano agora, bem antes de qualquer clique — ver comentário completo em
-        // PreconnectNdiPads.
-        PreconnectNdiPads();
     }
 
     /// <summary>
@@ -546,17 +516,9 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
         // captura do NdiReceiver anterior) escrevem nos MESMOS buffers compartilhados
         // (DeckViewModel._screenOutputUyvyBuffer/_screenOutputBgraBuffer/_screenFrameInFlight) sem
         // nenhuma coordenação entre si, o que também explica o travamento visual reportado.
-        //
-        // Correção pós-entrega (v1.0.134, 2026-12-22): antes este bloco também DESCARTAVA o
-        // NdiReceiver do cartucho anterior (_ndiReceiver is not null). Desde a pré-conexão em segundo
-        // plano (ver PreconnectNdiPads), o receptor da fonte anterior deve continuar vivo/conectado
-        // mesmo depois de sair do ar — só precisa parar de alimentar o canal de saída. A checagem
-        // agora é por NowPlaying?.IsNdiSource (em vez de um campo único _ndiReceiver, que não existe
-        // mais) — OnPreconnectedNdiFrameReady já descarta sozinho qualquer quadro de um receptor que
-        // não seja mais o que está no ar, então nenhum quadro da fonte antiga vaza pra saída depois
-        // daqui.
-        if (NowPlaying?.IsNdiSource == true)
+        if (_ndiReceiver is not null)
         {
+            DisposeNdiReceiver();
             _outputChannel.EndExternalFeed();
         }
 
@@ -615,32 +577,36 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
-    /// Sprint NDI-Receptor (2026-12-20); reescrito na correção pós-entrega v1.0.134 (2026-12-22):
-    /// liga o canal de saída (<see cref="DeckViewModel.BeginExternalFeed"/>) pra este cartucho de
-    /// fonte NDI, SEM passar pelo <see cref="DeckViewModel.Load"/>/<see cref="DeckViewModel.PlayCommand"/>
-    /// normais — não existe nenhum arquivo de mídia aqui, só quadros ao vivo recebidos pela rede (ver
-    /// <see cref="OnPreconnectedNdiFrameReady"/>, repassado direto pro mesmo caminho de saída
-    /// NDI-out/Telas que um vídeo de arquivo normal usaria).
+    /// Sprint NDI-Receptor (2026-12-20): conecta um <see cref="NdiReceiver"/> dedicado na fonte NDI
+    /// deste cartucho (<see cref="VtButtonViewModel.FilePath"/> guarda o NOME da fonte, não um
+    /// caminho de arquivo — ver comentário de <see cref="LoadCartridgesFromDashboard"/>) e liga o
+    /// canal de saída (<see cref="DeckViewModel.BeginExternalFeed"/>) SEM passar pelo
+    /// <see cref="DeckViewModel.Load"/>/<see cref="DeckViewModel.PlayCommand"/> normais — não existe
+    /// nenhum arquivo de mídia aqui, só quadros ao vivo recebidos pela rede (ver
+    /// <see cref="OnNdiFrameReady"/>, repassado direto pro mesmo caminho de saída NDI-out/Telas que um
+    /// vídeo de arquivo normal usaria). <see cref="DisposeNdiReceiver"/> é sempre chamado primeiro —
+    /// idempotente, garante que nunca haja dois receptores de rede abertos ao mesmo tempo mesmo que
+    /// este método seja chamado duas vezes seguidas por engano.
     ///
-    /// Antes da v1.0.134, este método CRIAVA o <see cref="NdiReceiver"/> aqui, na hora do clique —
-    /// exatamente o atraso de alguns segundos relatado pelo usuário comparando com o Resolume. Agora
-    /// o receptor já deveria existir, pré-conectado em segundo plano desde que os cartuchos deste
-    /// programa foram carregados (ver <see cref="PreconnectNdiPads"/>) — <see cref="EnsureNdiReceiverConnected"/>
-    /// só CRIA de verdade (com o mesmo atraso de antes) se, por algum motivo, a pré-conexão ainda não
-    /// tiver rodado ou tiver falhado — rede de segurança, nunca deixa o clique sem efeito nenhum, só
-    /// sem o ganho de velocidade de costume nesse caso raro.
-    ///
-    /// Risco conhecido (sem mudança nesta versão): este é o único caminho desta sprint que toca em
-    /// código nativo/interop (P/Invoke da NDI SDK) nunca testado numa máquina real — qualquer exceção
-    /// na criação do receptor é capturada e reportada como status, nunca derruba o programa; mas uma
-    /// falha DENTRO da thread de captura nativa (ver <c>NdiReceiver.CaptureLoop</c>) está fora do
-    /// alcance deste try/catch, por construção (threads separadas não propagam exceção pra quem as
-    /// criou).
+    /// Risco conhecido: este é o único caminho novo desta sprint que toca em código nativo/interop
+    /// (P/Invoke da NDI SDK) nunca testado numa máquina real — qualquer exceção na criação do
+    /// receptor é capturada e reportada como status, nunca derruba o programa; mas uma falha DENTRO
+    /// da thread de captura nativa (ver <c>NdiReceiver.CaptureLoop</c>) está fora do alcance deste
+    /// try/catch, por construção (threads separadas não propagam exceção pra quem as criou).
     /// </summary>
     private void PlayNdiPad(VtButtonViewModel pad)
     {
-        if (!EnsureNdiReceiverConnected(pad))
+        DisposeNdiReceiver();
+
+        try
         {
+            var receiver = new NdiReceiver(pad.FilePath);
+            receiver.FrameReady += OnNdiFrameReady;
+            _ndiReceiver = receiver;
+        }
+        catch (Exception ex)
+        {
+            _onStatus($"\"{pad.Name}\": falha ao conectar na fonte NDI ({ex.Message}).");
             return;
         }
 
@@ -651,146 +617,33 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
         pad.IsPlaying = true;
         ClearPadUiOnly(previousPad);
 
-        _onStatus($"\"{pad.Name}\": exibindo fonte NDI ao vivo ({Name}).");
+        _onStatus($"\"{pad.Name}\": conectado à fonte NDI ao vivo ({Name}).");
     }
 
     /// <summary>
-    /// Correção pós-entrega (v1.0.134, 2026-12-22): garante que existe um <see cref="NdiReceiver"/>
-    /// conectado e registrado em <see cref="_preconnectedNdiReceivers"/> pra este pad — idempotente
-    /// (não faz nada e devolve verdadeiro se já existe uma entrada pra ele). Chamado tanto em segundo
-    /// plano, numa <see cref="Task.Run(Action)"/> própria por fonte, assim que os cartuchos de um
-    /// programa são carregados (ver <see cref="PreconnectNdiPads"/>), quanto de dentro de
-    /// <see cref="PlayNdiPad"/> como rede de segurança síncrona (cobre o cartucho cuja pré-conexão
-    /// ainda não terminou, ou cuja primeira tentativa falhou). Pode ser chamado concorrentemente
-    /// pelos dois caminhos pro MESMO pad (corrida rara) — <see cref="ConcurrentDictionary{TKey,TValue}.TryAdd"/>
-    /// decide quem vence; o perdedor descarta sua própria conexão duplicada em vez de vazar.
+    /// Consumidor único do <see cref="NdiReceiver.FrameReady"/> — chamado na thread de captura
+    /// dedicada do receptor (nunca a UI thread, mesma convenção documentada em
+    /// <see cref="DeckViewModel.OnEngineFrameReady"/>). Só repassa os quatro campos primitivos do
+    /// quadro pro canal de saída (<see cref="DeckViewModel.FeedExternalVideoFrame"/>) — propositalmente
+    /// sem referenciar nenhum tipo de <c>CartucheiraVideo.Engine</c> aqui, esse "wrapping" já acontece
+    /// dentro do próprio Deck.
     /// </summary>
-    private bool EnsureNdiReceiverConnected(VtButtonViewModel pad)
+    private void OnNdiFrameReady(object? sender, NdiReceiverFrameReadyEventArgs e)
     {
-        if (_preconnectedNdiReceivers.ContainsKey(pad))
-        {
-            return true;
-        }
-
-        NdiReceiver receiver;
-        try
-        {
-            receiver = new NdiReceiver(pad.FilePath);
-        }
-        catch (Exception ex)
-        {
-            RunOnUiThread(() => _onStatus($"\"{pad.Name}\": falha ao conectar na fonte NDI ({ex.Message})."));
-            return false;
-        }
-
-        EventHandler<NdiReceiverFrameReadyEventArgs> handler = (_, e) => OnPreconnectedNdiFrameReady(pad, e);
-        receiver.FrameReady += handler;
-
-        if (!_preconnectedNdiReceivers.TryAdd(pad, receiver))
-        {
-            // Corrida rara: o outro caminho (pré-aquecimento em segundo plano vs. clique manual) já
-            // conectou este mesmo pad nesse meio tempo — descarta esta conexão duplicada, mantém a
-            // que já estava registrada.
-            receiver.FrameReady -= handler;
-            receiver.Dispose();
-        }
-
-        return true;
+        _outputChannel.FeedExternalVideoFrame(e.Data, e.Width, e.Height, e.StrideBytes);
     }
 
-    /// <summary>
-    /// Correção pós-entrega (v1.0.134, 2026-12-22): conecta em segundo plano, em paralelo (uma
-    /// <see cref="Task.Run(Action)"/> por fonte — uma conexão lenta/offline nunca atrasa as outras),
-    /// um <see cref="NdiReceiver"/> pra CADA cartucho de fonte NDI do programa recém-carregado em
-    /// <see cref="Buttons"/>. Chamado no fim de <see cref="LoadCartridgesFromDashboard"/> (abrir um
-    /// programa, ou Recarregar). Nunca bloqueia a UI thread — a conexão por nome na SDK NDI pode levar
-    /// de alguns quadros a alguns segundos (mesmo aquecimento de SDK da v1.0.129, que só resolve o
-    /// custo de inicialização ÚNICA por processo, não a resolução de CADA fonte por nome), e isto
-    /// agora acontece bem antes do clique, não mais durante ele.
-    /// </summary>
-    private void PreconnectNdiPads()
+    /// <summary>Descarta o receptor NDI ativo, se houver — idempotente (sem efeito se já nulo). Sempre chamado antes de abrir um novo (<see cref="PlayNdiPad"/>) e ao parar/trocar de cartucho (<see cref="Stop"/>).</summary>
+    private void DisposeNdiReceiver()
     {
-        foreach (var pad in Buttons)
-        {
-            if (!pad.IsNdiSource || string.IsNullOrWhiteSpace(pad.FilePath))
-            {
-                continue;
-            }
-
-            var capturedPad = pad;
-            Task.Run(() => EnsureNdiReceiverConnected(capturedPad));
-        }
-    }
-
-    /// <summary>
-    /// Consumidor único do <see cref="NdiReceiver.FrameReady"/> de QUALQUER receptor pré-conectado
-    /// deste banco — chamado na thread de captura dedicada de CADA receptor (uma por fonte NDI
-    /// pré-conectada, nunca a UI thread, mesma convenção documentada em
-    /// <see cref="DeckViewModel.OnEngineFrameReady"/>). Correção pós-entrega (v1.0.134, 2026-12-22):
-    /// como agora pode haver VÁRIOS receptores vivos ao mesmo tempo (um por cartucho pré-conectado, só
-    /// um deles no ar), só repassa o quadro pro canal de saída quando este pad específico é o
-    /// <see cref="NowPlaying"/> atual — qualquer outro receptor, mesmo recebendo quadros normalmente
-    /// em segundo plano, tem os seus silenciosamente descartados aqui (o próprio
-    /// <see cref="NdiReceiver.CaptureLoop"/> já libera o buffer nativo de qualquer jeito, no
-    /// <c>finally</c>, então nada vaza mesmo descartando).
-    /// </summary>
-    private void OnPreconnectedNdiFrameReady(VtButtonViewModel pad, NdiReceiverFrameReadyEventArgs e)
-    {
-        if (!ReferenceEquals(NowPlaying, pad))
+        if (_ndiReceiver is null)
         {
             return;
         }
 
-        _outputChannel.FeedExternalVideoFrame(e.Data, e.Width, e.Height, e.StrideBytes);
-    }
-
-    /// <summary>Descarta o receptor pré-conectado de um pad específico, se houver — idempotente (sem efeito se não existir entrada pra ele).</summary>
-    private void DisposeNdiReceiver(VtButtonViewModel pad)
-    {
-        if (_preconnectedNdiReceivers.TryRemove(pad, out var receiver))
-        {
-            receiver.Dispose();
-        }
-    }
-
-    /// <summary>
-    /// Correção pós-entrega (v1.0.134, 2026-12-22): descarta TODOS os receptores pré-conectados deste
-    /// banco — chamado ao sair do programa aberto (<see cref="Back"/>), ao recarregar a lista de
-    /// cartuchos (<see cref="LoadCartridgesFromDashboard"/>) e ao fechar o programa inteiro
-    /// (<see cref="Dispose"/>). <paramref name="exceptPad"/> permite preservar o receptor do pad que
-    /// estiver efetivamente no ar agora (usado só por <see cref="LoadCartridgesFromDashboard"/>, onde
-    /// um Recarregar não necessariamente para a reprodução primeiro) — nos outros dois chamadores,
-    /// NowPlaying já é nulo nesse ponto, então o parâmetro não tem efeito.
-    /// </summary>
-    private void DisposeAllPreconnectedNdiReceivers(VtButtonViewModel? exceptPad = null)
-    {
-        foreach (var pad in _preconnectedNdiReceivers.Keys.ToList())
-        {
-            if (ReferenceEquals(pad, exceptPad))
-            {
-                continue;
-            }
-
-            DisposeNdiReceiver(pad);
-        }
-    }
-
-    /// <summary>
-    /// Handler de evento de um NdiReceiver pré-conectado dispara numa thread de captura dedicada —
-    /// todo acesso a algo que possa afetar bindings do WPF (aqui, só o callback de status) precisa ser
-    /// marshalado de volta pra UI thread primeiro. Mesmo padrão de <c>DeckViewModel.RunOnUiThread</c>.
-    /// </summary>
-    private static void RunOnUiThread(Action action)
-    {
-        var dispatcher = Application.Current?.Dispatcher;
-        if (dispatcher is null || dispatcher.CheckAccess())
-        {
-            action();
-        }
-        else
-        {
-            dispatcher.BeginInvoke(action);
-        }
+        _ndiReceiver.FrameReady -= OnNdiFrameReady;
+        _ndiReceiver.Dispose();
+        _ndiReceiver = null;
     }
 
     private void Stop()
@@ -815,14 +668,9 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
         // poderia retornar verdadeiro (State == Playing), mas executá-lo chamaria _engine.Stop() sem
         // nunca ter havido nada carregado nele. EndExternalFeed é a contraparte correta de
         // BeginExternalFeed, exatamente como StopCommand/Stop() é a contraparte de Load/PlayCommand.
-        //
-        // Correção pós-entrega (v1.0.134, 2026-12-22): não descarta mais o NdiReceiver aqui — desde a
-        // pré-conexão em segundo plano (ver PreconnectNdiPads), parar um cartucho NDI só desliga o
-        // canal de saída; o receptor continua vivo/conectado, pronto pra um próximo clique instantâneo
-        // nele mesmo. Só é descartado de verdade ao sair do programa, recarregar a lista, ou fechar o
-        // programa inteiro (ver DisposeAllPreconnectedNdiReceivers).
         if (NowPlaying.IsNdiSource)
         {
+            DisposeNdiReceiver();
             _outputChannel.EndExternalFeed();
         }
         else if (_outputChannel.StopCommand.CanExecute(null))
@@ -882,18 +730,16 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
     /// Desliga o cartucho tocando agora (<see cref="VtButtonViewModel.IsPlaying"/> = falso,
     /// <see cref="NowPlaying"/> = nulo) — sem efeito se nada estiver tocando.
     ///
-    /// Correção pós-entrega (v1.0.126, 2026-12-20): passou a também desligar o canal de saída de um
-    /// receptor NDI eventualmente no ar DESTE banco, mesmo quando chamado por
+    /// Correção pós-entrega (v1.0.126, 2026-12-20): passou a também descartar um
+    /// <see cref="_ndiReceiver"/> eventualmente ativo DESTE banco, mesmo quando chamado por
     /// <see cref="NotifyChannelStopped"/> (nunca só por <see cref="Stop"/>, que já tratava isso
     /// explicitamente antes). Faltava esta garantia no caminho de "a aba IRMÃ tomou o canal"
     /// (<see cref="PlayPad"/> chama <c>SiblingBank?.NotifyChannelStopped()</c> ANTES de tomar o
     /// canal pra si) — se ESTE banco tinha uma fonte NDI ao vivo tocando quando a aba irmã trocou de
-    /// cartucho, o receptor daqui continuava rodando e alimentando o mesmo canal
+    /// cartucho, o <see cref="_ndiReceiver"/> daqui continuava rodando e alimentando o mesmo canal
     /// compartilhado, brigando com o que a irmã acabou de carregar (mesmo sintoma relatado pelo
     /// usuário — "fica piscando, querendo mostrar dois ao mesmo tempo" — só que entre as duas ABAS
     /// de Vídeo em vez de dentro da mesma aba, que <see cref="PlayPad"/> já corrigia separadamente).
-    /// Desde a v1.0.134 (pré-conexão em segundo plano), "desligar" aqui nunca mais descarta o
-    /// receptor — só para de alimentar o canal (ver <see cref="ClearNowPlaying"/> abaixo).
     /// </summary>
     private void ClearNowPlaying()
     {
@@ -903,12 +749,9 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        // Correção pós-entrega (v1.0.134, 2026-12-22): a checagem de "havia um NdiReceiver ativo"
-        // (antes, _ndiReceiver is not null) virou checar o próprio pad — não descarta mais o receptor
-        // aqui (ele continua pré-conectado em segundo plano, ver PreconnectNdiPads/Stop), só desliga o
-        // canal de saída.
-        if (pad.IsNdiSource)
+        if (_ndiReceiver is not null)
         {
+            DisposeNdiReceiver();
             _outputChannel.EndExternalFeed();
         }
 
@@ -956,13 +799,11 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
-    /// Sprint NDI-Receptor (2026-12-20); atualizado na v1.0.134 (2026-12-22, pré-conexão em segundo
-    /// plano — agora pode haver VÁRIOS receptores vivos, um por fonte NDI do programa aberto, não só
-    /// um): descarta TODOS os receptores NDI pré-conectados ao fechar o programa (chamado pelo
-    /// <see cref="MainViewModel.Dispose"/>) — sem isto, cada thread de captura de rede dedicada
-    /// (<c>NdiReceiver.CaptureLoop</c>) e seu handle nativo da NDI SDK ficariam vazando até o processo
-    /// inteiro morrer, em vez de encerrar de forma limpa igual a todo outro canal deste ViewModel
-    /// (Deck/motor de áudio).
+    /// Sprint NDI-Receptor (2026-12-20): descarta um <see cref="NdiReceiver"/> eventualmente ativo ao
+    /// fechar o programa (chamado pelo <see cref="MainViewModel.Dispose"/>) — sem isto, a thread de
+    /// captura de rede dedicada (<c>NdiReceiver.CaptureLoop</c>) e o handle nativo da NDI SDK
+    /// ficariam vazando até o processo inteiro morrer, em vez de encerrar de forma limpa igual a todo
+    /// outro canal deste ViewModel (Deck/motor de áudio).
     /// </summary>
-    public void Dispose() => DisposeAllPreconnectedNdiReceivers();
+    public void Dispose() => DisposeNdiReceiver();
 }

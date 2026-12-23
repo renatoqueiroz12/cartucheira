@@ -538,6 +538,27 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
             return;
         }
 
+        // Correção pós-entrega (v1.0.138, 2026-12-23): usuário reportou a arte de fundo entrando por
+        // "milissegundos" ao trocar DIRETAMENTE de um cartucho de fonte NDI no ar pra outro cartucho
+        // (NDI ou arquivo) — pedido explícito de comportamento "mesa de corte": nunca mostrar a arte
+        // de fundo numa troca direta, só quando parar de exibir de vez. A v1.0.129/131 já tinha essa
+        // mesma supressão (ver SuppressIdleBackgroundArtUntilPlaying/CancelIdleBackgroundArtUntilPlayingSuppression
+        // em DeckViewModel) pra troca arquivo→arquivo, mas ela só era armada logo antes do
+        // _outputChannel.Load(pad.FilePath) mais abaixo — nunca antes de EndExternalFeed()/
+        // StopCommand.Execute() (que fazem o canal voltar pro estado Cue, e Cue é uma das situações
+        // de IsBackgroundArtIdleState em DeckViewModel, religando a arte de fundo na hora) quando o
+        // cartucho ANTERIOR ou o NOVO é uma fonte NDI. Resultado: entre o Stop/EndExternalFeed do
+        // cartucho anterior e o primeiro quadro de verdade do novo (seja Play de arquivo ou a conexão
+        // de uma nova fonte NDI, que tem a própria demora/buffer já documentada), a arte de fundo
+        // aparecia por uma fração de segundo. Armar a supressão aqui, bem no topo (antes até de avisar
+        // a aba irmã — ver comentário de SiblingBank: a troca de canal da aba irmã TAMBÉM pode disparar
+        // EndExternalFeed/ResetToCue no MESMO _outputChannel, se a irmã tinha uma fonte NDI tocando),
+        // cobre TODAS as quatro combinações de troca direta (arquivo→arquivo, arquivo→NDI, NDI→arquivo,
+        // NDI→NDI) com uma única chamada — a supressão só se desarma sozinha quando o Deck realmente
+        // alcança Playing (ou Error, se a troca falhar — ver os dois CancelIdleBackgroundArtUntilPlayingSuppression
+        // abaixo, nos dois ramos de falha de carregamento/conexão).
+        _outputChannel.SuppressIdleBackgroundArtUntilPlaying();
+
         // Sprint Vídeos-Botoneira, revisão "abas dentro de cada card" (2026-12-19): avisa a instância
         // irmã (outra aba "Vídeo", mesmo _outputChannel) ANTES de tomar o canal — ver comentário
         // completo em SiblingBank. NotifyChannelStopped já é idempotente (sem efeito se a irmã não
@@ -594,7 +615,9 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
         // Stopped nativo tardio, disparado pela própria troca de Media do Engine ao carregar um
         // cartucho novo por cima de um que já estava tocando, podia religar a arte de fundo por um
         // instante entre dois cartuchos — não só no Play isolado já coberto pela v1.0.129).
-        _outputChannel.SuppressIdleBackgroundArtUntilPlaying();
+        // Correção pós-entrega (v1.0.138, 2026-12-23): a chamada de SuppressIdleBackgroundArtUntilPlaying
+        // que ficava aqui SUBIU pro topo de PlayPad (cobre também o ramo de fonte NDI, que nunca passa
+        // por este Load) — removida daqui pra não armar a mesma supressão duas vezes à toa.
         _outputChannel.Load(pad.FilePath);
         SyncLoopState(pad);
 
@@ -653,6 +676,13 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
         }
         catch (Exception ex)
         {
+            // Correção pós-entrega (v1.0.138, 2026-12-23): PlayPad armou a supressão da arte de fundo
+            // (ver comentário completo lá) contando com a transição REAL pra Playing — que nunca vai
+            // acontecer se a conexão falhar aqui. Sem cancelar explicitamente, a arte de fundo ficaria
+            // "presa" desligada pra sempre (saída preta/sem nada), mesmo erro de classe já corrigido
+            // na v1.0.131/132 pro ramo de arquivo (ver o Cancel equivalente logo abaixo, no ramo
+            // !_outputChannel.PlayCommand.CanExecute de PlayPad).
+            _outputChannel.CancelIdleBackgroundArtUntilPlayingSuppression();
             _onStatus($"\"{pad.Name}\": falha ao conectar na fonte NDI ({ex.Message}).");
             return;
         }

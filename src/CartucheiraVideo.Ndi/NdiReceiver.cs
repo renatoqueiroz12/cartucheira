@@ -46,7 +46,13 @@ public sealed class NdiReceiver : IDisposable
     /// </summary>
     private const uint CaptureTimeoutMs = 500;
 
-    public NdiReceiver(string sourceName)
+    /// <summary>
+    /// Correção pós-entrega (v1.0.137, 2026-12-23): <paramref name="quality"/> é novo, com valor
+    /// padrão <see cref="NdiReceiverQuality.Program"/> — todo chamador já existente antes desta
+    /// versão continua se comportando EXATAMENTE igual (banda alta, como sempre foi). Ver comentário
+    /// completo do porquê em <see cref="NdiReceiverQuality"/>.
+    /// </summary>
+    public NdiReceiver(string sourceName, NdiReceiverQuality quality = NdiReceiverQuality.Program)
     {
         if (string.IsNullOrWhiteSpace(sourceName))
         {
@@ -54,6 +60,7 @@ public sealed class NdiReceiver : IDisposable
         }
 
         SourceName = sourceName;
+        Quality = quality;
 
         if (!NdiRuntime.IsAvailable)
         {
@@ -63,6 +70,10 @@ public sealed class NdiReceiver : IDisposable
 
         _sourceNamePtr = Marshal.StringToCoTaskMemUTF8(sourceName);
         _recvNamePtr = Marshal.StringToCoTaskMemUTF8("CartucheiraVideo");
+
+        var bandwidth = quality == NdiReceiverQuality.Preview
+            ? NDIlib_recv_bandwidth_e.NDIlib_recv_bandwidth_lowest
+            : NDIlib_recv_bandwidth_e.NDIlib_recv_bandwidth_highest;
 
         var createSettings = new NDIlib_recv_create_v3_t
         {
@@ -76,7 +87,7 @@ public sealed class NdiReceiver : IDisposable
             // MESMO layout de memória, elimina a necessidade de verificar/descartar quadros por
             // FourCC, e elimina de vez a classe de bug "quadro RGB tratado como UYVY").
             color_format = NDIlib_recv_color_format_e.NDIlib_recv_color_format_BGRX_BGRA,
-            bandwidth = NDIlib_recv_bandwidth_e.NDIlib_recv_bandwidth_highest,
+            bandwidth = bandwidth,
             allow_video_fields = false,
             p_ndi_recv_name = _recvNamePtr,
         };
@@ -93,13 +104,16 @@ public sealed class NdiReceiver : IDisposable
         _captureThread = new Thread(CaptureLoop)
         {
             IsBackground = true,
-            Name = $"NdiReceiver[{sourceName}]",
+            Name = $"NdiReceiver[{sourceName}:{quality}]",
         };
         _captureThread.Start();
     }
 
     /// <summary>Nome da fonte NDI que este receptor pediu pra conectar (o mesmo nome escolhido na dashboard) — só pra diagnóstico/exibição.</summary>
     public string SourceName { get; }
+
+    /// <summary>Correção pós-entrega (v1.0.137, 2026-12-23): qualidade pedida na criação deste receptor — ver <see cref="NdiReceiverQuality"/>. Só pra diagnóstico/exibição, nunca muda depois de criado (trocar banda de um receptor já existente exige <c>NDIlib_recv_set_bandwidth</c>, que precisa de Vendor ID da NDI — não implementado).</summary>
+    public NdiReceiverQuality Quality { get; }
 
     /// <summary>
     /// Disparado na THREAD DE CAPTURA (nunca a UI thread) a cada quadro de vídeo recebido — ver

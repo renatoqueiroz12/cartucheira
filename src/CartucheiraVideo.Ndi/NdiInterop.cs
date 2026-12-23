@@ -261,11 +261,22 @@ internal enum NDIlib_recv_color_format_e
 /// Sprint NDI-Receptor (2026-12-20) — qualidade/largura de banda pedida na recepção. Valor conferido
 /// contra as mesmas duas fontes de terceiros citadas em <see cref="NDIlib_recv_color_format_e"/>.
 /// <c>highest</c> (valor 100) é o padrão recomendado pela documentação oficial da NDI SDK pra quem
-/// precisa do quadro cheio (como este projeto, que reenvia/desenha o quadro recebido) — o modo
-/// <c>lowest</c>/"proxy" existe pra quem só precisa de uma prévia pequena, não é o caso aqui.
+/// precisa do quadro cheio (como este projeto, que reenvia/desenha o quadro recebido pra saída de
+/// programa/ar) — o modo <c>lowest</c>/"proxy" existe pra quem só precisa de uma prévia pequena.
+///
+/// Correção pós-entrega (v1.0.137, 2026-12-23): <c>lowest</c> (valor 0, NÃO negativo — conferido
+/// contra o header oficial `Processing.NDI.Recv.h` vendorizado em três projetos de terceiros
+/// independentes, incluindo bindings Rust gerados de forma independente, já que este sandbox não tem
+/// os headers oficiais da SDK) passou a ser usado por um segundo motivo além de "prévia pequena":
+/// manter uma conexão "aquecida" em segundo plano com uma fonte NDI, gastando bem menos rede/CPU do
+/// que uma conexão de qualidade de programa (<c>highest</c>) — ver <see cref="NdiReceiver"/> e
+/// <c>Presentation.ViewModels.VideoBankViewModel</c> (receptores "warm"). Valores do SDK oficial não
+/// usados aqui (mantidos de fora de propósito, escopo mínimo): <c>audio_only</c> (10),
+/// <c>metadata_only</c> (-10), e as variantes <c>video_only_*</c> da NDI 6.4+.
 /// </summary>
 internal enum NDIlib_recv_bandwidth_e
 {
+    NDIlib_recv_bandwidth_lowest = 0,
     NDIlib_recv_bandwidth_highest = 100
 }
 

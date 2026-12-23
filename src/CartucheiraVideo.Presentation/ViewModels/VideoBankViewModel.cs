@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
 using CartucheiraVideo.Core;
@@ -63,19 +65,37 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
 
     /// <summary>
     /// Correção pós-entrega (v1.0.136, 2026-12-23): REVERTIDO de volta pra este modelo de receptor
-    /// único, criado na hora do clique. A v1.0.135 tinha trocado isto por um
-    /// <c>ConcurrentDictionary</c> de receptores PRÉ-CONECTADOS em segundo plano (um por cartucho NDI
-    /// do programa aberto, mantido vivo mesmo fora do ar), tentando eliminar a demora de conexão
-    /// relatada pelo usuário comparando com o Resolume. O usuário testou e reportou que (a) a demora/
-    /// piscar do NDI continuou do mesmo jeito, e (b) a dashboard web passou a não encontrar mais
-    /// fontes NDI pra cadastrar — plausivelmente um efeito colateral de manter várias conexões de
-    /// vídeo NDI vivas continuamente (mais tráfego de rede constante pode interferir na descoberta por
-    /// mDNS que a dashboard usa, processo separado — SystemHost — mas na mesma rede/máquina). Como a
-    /// pré-conexão não entregou o ganho prometido E trouxe um efeito colateral real, revertida sem
-    /// meio-termo até haver uma abordagem diferente e confirmada. Ver comentário completo (histórico)
-    /// desta reversão em <c>arquitetura/sprint-2026-12-20-ndi-receptor.md</c>, seção v1.0.136.
+    /// único, criado na hora do clique, DEPOIS de uma tentativa (v1.0.135) de pré-conectar em banda
+    /// ALTA (revertida por não ajudar e correlacionar com uma regressão real na descoberta de fontes
+    /// da dashboard). Este é o receptor de PROGRAMA/SAÍDA DE VERDADE (<see cref="NdiReceiverQuality.Program"/>)
+    /// — o único cujos quadros são repassados pro canal de saída (ver <see cref="OnNdiFrameReady"/>).
+    /// Ver também <see cref="_warmNdiReceivers"/> logo abaixo, adicionado na v1.0.137 — um mecanismo
+    /// SEPARADO e complementar, não um retorno à pré-conexão em banda alta da v1.0.135.
     /// </summary>
     private NdiReceiver? _ndiReceiver;
+
+    /// <summary>
+    /// Correção pós-entrega (v1.0.137, 2026-12-23): depois de pesquisar a documentação oficial da NDI
+    /// SDK sobre como acelerar a conexão a uma fonte NDI (usuário comparando com a troca instantânea
+    /// do Resolume), confirmado que a forma "certa" — <c>NDIlib_recv_set_bandwidth</c>, trocar a banda
+    /// de um receptor JÁ conectado sem recriar nada — exige um Vendor ID especial da NDI/Vizrt
+    /// (processo externo, de negócio, pedido ao usuário separadamente, resposta ainda pendente no
+    /// momento desta entrega). Sem esse Vendor ID, a alternativa oficial documentada (válida desde
+    /// antes da NDI 6.1, SEM precisar de cadastro nenhum) é manter DOIS receptores separados pra mesma
+    /// fonte — ver <see cref="NdiReceiverQuality"/> pro raciocínio completo, incluindo a ressalva
+    /// honesta de que isto é uma APOSTA razoável, não uma garantia documentada pela NDI.
+    ///
+    /// Este dicionário guarda um <see cref="NdiReceiver"/> em <see cref="NdiReceiverQuality.Preview"/>
+    /// (banda BAIXA, valor 0 — bem mais leve que a banda alta usada pela tentativa revertida da
+    /// v1.0.135) por CADA cartucho de fonte NDI do programa de Vídeo aberto, mantido conectado o tempo
+    /// todo em segundo plano (ver <see cref="PreconnectNdiPadsAtLowBandwidth"/>), mesmo fora do ar —
+    /// só pra deixar a fonte "conhecida"/com a rota de rede já resolvida pro processo, nunca pra
+    /// alimentar a saída (ver <see cref="OnWarmNdiFrameReady"/>, que descarta o quadro recebido sem
+    /// fazer nada com ele). Completamente INDEPENDENTE de <see cref="_ndiReceiver"/> (o receptor de
+    /// programa/saída de verdade, criado em <see cref="PlayNdiPad"/>) — os dois podem existir ao mesmo
+    /// tempo pra fontes diferentes, sem nenhuma relação de ciclo de vida entre eles.
+    /// </summary>
+    private readonly ConcurrentDictionary<VtButtonViewModel, NdiReceiver> _warmNdiReceivers = new();
 
     private string _name;
     private string? _rootFolderPath;
@@ -299,6 +319,14 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
     public void Back()
     {
         Stop();
+
+        // Correção pós-entrega (v1.0.137, 2026-12-23): os receptores "warm" (banda baixa, ver
+        // _warmNdiReceivers) pertencem só às fontes NDI do programa aberto — saindo dele, não fazem
+        // mais sentido pro próximo programa que for aberto (que pré-conecta os seus próprios, do
+        // zero, em LoadCartridgesFromDashboard). Totalmente independente do Stop() acima (que só
+        // mexe no receptor de PROGRAMA/SAÍDA, _ndiReceiver).
+        DisposeAllWarmNdiReceivers();
+
         _currentProgramPath = null;
         _currentProgramId = null;
         CurrentProgramName = string.Empty;
@@ -411,6 +439,15 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
     /// </summary>
     private void LoadCartridgesFromDashboard(string programId, string programFolderPath)
     {
+        // Correção pós-entrega (v1.0.137, 2026-12-23): descarta os receptores "warm" (banda baixa) do
+        // conjunto de cartuchos ANTERIOR antes de reconstruir a lista — cobre tanto abrir um programa
+        // diferente quanto o comando Recarregar no mesmo programa. Diferente da tentativa da v1.0.135
+        // (que precisava preservar o pad NO AR por causa do dicionário duplo-uso), aqui é sempre
+        // seguro descartar TODOS incondicionalmente: o receptor de PROGRAMA/SAÍDA de verdade
+        // (_ndiReceiver, usado por um cartucho efetivamente tocando) é totalmente independente deste
+        // dicionário — nenhum risco de derrubar uma fonte NDI no ar num Recarregar.
+        DisposeAllWarmNdiReceivers();
+
         Buttons.Clear();
 
         if (string.IsNullOrWhiteSpace(_rootFolderPath))
@@ -467,6 +504,11 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
         }
 
         HasButtons = Buttons.Count > 0;
+
+        // Correção pós-entrega (v1.0.137, 2026-12-23): pré-conecta cada fonte NDI deste programa em
+        // banda BAIXA, em segundo plano — ver comentário completo em
+        // PreconnectNdiPadsAtLowBandwidth/_warmNdiReceivers.
+        PreconnectNdiPadsAtLowBandwidth();
     }
 
     /// <summary>
@@ -600,7 +642,12 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
 
         try
         {
-            var receiver = new NdiReceiver(pad.FilePath);
+            // Correção pós-entrega (v1.0.137, 2026-12-23): qualidade explícita aqui
+            // (NdiReceiverQuality.Program, banda alta) — mesmo valor que já era o único usado antes
+            // desta versão (era o padrão implícito do construtor), só deixado explícito agora que o
+            // parâmetro existe, pra não confundir com os receptores "warm" (Preview) de
+            // _warmNdiReceivers, completamente independentes deste.
+            var receiver = new NdiReceiver(pad.FilePath, NdiReceiverQuality.Program);
             receiver.FrameReady += OnNdiFrameReady;
             _ndiReceiver = receiver;
         }
@@ -644,6 +691,108 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
         _ndiReceiver.FrameReady -= OnNdiFrameReady;
         _ndiReceiver.Dispose();
         _ndiReceiver = null;
+    }
+
+    /// <summary>
+    /// Correção pós-entrega (v1.0.137, 2026-12-23): conecta em segundo plano, em paralelo (uma
+    /// <see cref="Task.Run(Action)"/> por fonte — uma conexão lenta/offline nunca atrasa as outras),
+    /// um <see cref="NdiReceiver"/> em <see cref="NdiReceiverQuality.Preview"/> (banda BAIXA) pra CADA
+    /// cartucho de fonte NDI do programa recém-carregado em <see cref="Buttons"/>. Chamado no fim de
+    /// <see cref="LoadCartridgesFromDashboard"/> (abrir um programa, ou Recarregar). Ver comentário
+    /// completo do raciocínio (e da ressalva de que não é garantido) em <see cref="_warmNdiReceivers"/>.
+    /// </summary>
+    private void PreconnectNdiPadsAtLowBandwidth()
+    {
+        foreach (var pad in Buttons)
+        {
+            if (!pad.IsNdiSource || string.IsNullOrWhiteSpace(pad.FilePath))
+            {
+                continue;
+            }
+
+            var capturedPad = pad;
+            Task.Run(() => EnsureWarmNdiReceiverConnected(capturedPad));
+        }
+    }
+
+    /// <summary>
+    /// Correção pós-entrega (v1.0.137, 2026-12-23): garante que existe um <see cref="NdiReceiver"/> em
+    /// <see cref="NdiReceiverQuality.Preview"/> conectado e registrado em
+    /// <see cref="_warmNdiReceivers"/> pra este pad — idempotente (não faz nada se já existir uma
+    /// entrada). Chamado em segundo plano, numa <see cref="Task.Run(Action)"/> própria por fonte, por
+    /// <see cref="PreconnectNdiPadsAtLowBandwidth"/>.
+    /// </summary>
+    private void EnsureWarmNdiReceiverConnected(VtButtonViewModel pad)
+    {
+        if (_warmNdiReceivers.ContainsKey(pad))
+        {
+            return;
+        }
+
+        NdiReceiver receiver;
+        try
+        {
+            receiver = new NdiReceiver(pad.FilePath, NdiReceiverQuality.Preview);
+        }
+        catch (Exception)
+        {
+            // Diferente do receptor de PROGRAMA/SAÍDA (PlayNdiPad), uma falha aqui não impede nada de
+            // visível pro operador agora (este receptor nunca alimenta a saída) — só significa que
+            // esta fonte específica não ficará "aquecida" em segundo plano; o clique de verdade (ver
+            // PlayNdiPad) continua funcionando normalmente, só sem o possível ganho desta tentativa.
+            // Sem _onStatus aqui de propósito: reportar uma falha de pré-aquecimento, silenciosa e sem
+            // efeito prático pro operador, só geraria ruído na barra de status.
+            return;
+        }
+
+        receiver.FrameReady += OnWarmNdiFrameReady;
+
+        if (!_warmNdiReceivers.TryAdd(pad, receiver))
+        {
+            // Corrida rara: outra chamada já conectou este mesmo pad nesse meio tempo — descarta a
+            // duplicata, mantém a que já estava registrada.
+            receiver.FrameReady -= OnWarmNdiFrameReady;
+            receiver.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Correção pós-entrega (v1.0.137, 2026-12-23): consumidor do <see cref="NdiReceiver.FrameReady"/>
+    /// de um receptor "warm" (<see cref="NdiReceiverQuality.Preview"/>) — DELIBERADAMENTE não faz
+    /// nada com o quadro recebido. Este receptor existe só pra manter a conexão com a fonte aberta em
+    /// segundo plano (ver <see cref="_warmNdiReceivers"/>); quem alimenta a saída de verdade é sempre
+    /// o receptor de PROGRAMA criado em <see cref="PlayNdiPad"/>. O próprio
+    /// <see cref="NdiReceiver.CaptureLoop"/> já libera o buffer nativo de qualquer forma, no
+    /// <c>finally</c>, então não fazer nada aqui não vaza nada.
+    /// </summary>
+    private static void OnWarmNdiFrameReady(object? sender, NdiReceiverFrameReadyEventArgs e)
+    {
+    }
+
+    /// <summary>Descarta o receptor "warm" de um pad específico, se houver — idempotente (sem efeito se não existir entrada pra ele).</summary>
+    private void DisposeWarmNdiReceiver(VtButtonViewModel pad)
+    {
+        if (_warmNdiReceivers.TryRemove(pad, out var receiver))
+        {
+            receiver.FrameReady -= OnWarmNdiFrameReady;
+            receiver.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Correção pós-entrega (v1.0.137, 2026-12-23): descarta TODOS os receptores "warm" deste banco —
+    /// chamado ao sair do programa aberto (<see cref="Back"/>), ao recarregar a lista de cartuchos
+    /// (<see cref="LoadCartridgesFromDashboard"/>) e ao fechar o programa inteiro
+    /// (<see cref="Dispose"/>). Diferente da tentativa da v1.0.135, nunca precisa preservar nenhum pad
+    /// "no ar" — o receptor de PROGRAMA/SAÍDA de verdade (<see cref="_ndiReceiver"/>) é completamente
+    /// independente deste dicionário.
+    /// </summary>
+    private void DisposeAllWarmNdiReceivers()
+    {
+        foreach (var pad in _warmNdiReceivers.Keys.ToList())
+        {
+            DisposeWarmNdiReceiver(pad);
+        }
     }
 
     private void Stop()
@@ -799,11 +948,16 @@ public sealed class VideoBankViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
-    /// Sprint NDI-Receptor (2026-12-20): descarta um <see cref="NdiReceiver"/> eventualmente ativo ao
-    /// fechar o programa (chamado pelo <see cref="MainViewModel.Dispose"/>) — sem isto, a thread de
-    /// captura de rede dedicada (<c>NdiReceiver.CaptureLoop</c>) e o handle nativo da NDI SDK
-    /// ficariam vazando até o processo inteiro morrer, em vez de encerrar de forma limpa igual a todo
-    /// outro canal deste ViewModel (Deck/motor de áudio).
+    /// Sprint NDI-Receptor (2026-12-20); atualizado na v1.0.137 (2026-12-23) pra também descartar os
+    /// receptores "warm": descarta todo <see cref="NdiReceiver"/> ativo (de programa E de pré-conexão
+    /// em segundo plano) ao fechar o programa (chamado pelo <see cref="MainViewModel.Dispose"/>) —
+    /// sem isto, cada thread de captura de rede dedicada (<c>NdiReceiver.CaptureLoop</c>) e seu handle
+    /// nativo da NDI SDK ficariam vazando até o processo inteiro morrer, em vez de encerrar de forma
+    /// limpa igual a todo outro canal deste ViewModel (Deck/motor de áudio).
     /// </summary>
-    public void Dispose() => DisposeNdiReceiver();
+    public void Dispose()
+    {
+        DisposeNdiReceiver();
+        DisposeAllWarmNdiReceivers();
+    }
 }

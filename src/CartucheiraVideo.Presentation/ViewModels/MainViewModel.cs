@@ -527,7 +527,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// arquitetura/versao-atual.md (doc do projeto) pro numero mais recente entregue, fonte de
     /// verdade entre sessoes.
     /// </summary>
-    public string VersionLabel => "v1.0.138";
+    public string VersionLabel => "v1.0.140";
 
     public DeckViewModel DeckA { get; }
 

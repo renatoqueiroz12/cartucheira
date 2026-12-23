@@ -15,10 +15,16 @@ namespace CartucheiraVideo.Presentation;
 /// também não compartilham esse cálculo, cada um fala seu próprio vocabulário); é pouca conta
 /// matemática, não vale criar uma dependência cruzada só por isto.
 ///
-/// Conversão RGB→YUV usa a fórmula clássica BT.601, faixa limitada (mesma convenção de vídeo
-/// "broadcast" clássico) — "boa o suficiente" pra uma arte estática/logo; não há tentativa de
-/// casar exatamente a colorimetria que o LibVLC produz pro vídeo real (BT.601 vs. BT.709 etc.),
-/// diferença imperceptível a olho nu neste caso de uso. Redimensionamento usa
+/// Correção pós-entrega (v1.0.140, 2026-12-23): conversão RGB→YUV trocada de BT.601 pra BT.709 —
+/// ver comentário completo em <see cref="Presentation.UyvyBgraConverter"/> pro porquê (usuário
+/// reportou perda de qualidade nas Telas pra todo tipo de fonte; a causa real era <c>UyvyBgraConverter</c>
+/// decodificando com a matriz errada vídeo real, que o LibVLC sempre produz em BT.709). Esta classe
+/// PRECISA mudar junto, mesmo não sendo ela a causa do problema original (uma arte estática
+/// convertida e reconvertida com a MESMA matriz, ainda que errada, nunca mostrava erro de cor na
+/// tela — ida e volta se cancelavam) — se só <c>UyvyBgraConverter</c> fosse corrigida, o ciclo
+/// arte-de-fundo→Telas (<c>RenderToUyvy</c> aqui, decodificado por <c>UyvyBgraConverter.ConvertToBgra32</c>
+/// lá) passaria a usar DUAS matrizes diferentes nas duas pontas, introduzindo um erro de cor NOVO
+/// na arte de fundo que não existia antes. Redimensionamento usa
 /// <see cref="TransformedBitmap"/> (amostragem padrão do WPF) — não é a melhor qualidade possível
 /// pra reduções grandes, mas suficiente pra uma arte de fundo exibida em tela cheia.
 ///
@@ -178,12 +184,12 @@ public static class BackgroundArtRenderer
         }
     }
 
-    /// <summary>BT.601, faixa limitada (16-235 luma, 16-240 croma) — mesma convenção "vídeo" clássica.</summary>
+    /// <summary>BT.709, faixa limitada (16-235 luma, 16-240 croma) — trocada de BT.601 na v1.0.140 (ver comentário de classe), mesma convenção HD usada por <c>Presentation.UyvyBgraConverter</c>.</summary>
     private static (byte Y, byte U, byte V) RgbToYuv(byte r, byte g, byte b)
     {
-        var y = 16.0 + ((0.257 * r) + (0.504 * g) + (0.098 * b));
-        var u = 128.0 + ((-0.148 * r) - (0.291 * g) + (0.439 * b));
-        var v = 128.0 + ((0.439 * r) - (0.368 * g) - (0.071 * b));
+        var y = 16.0 + ((0.183 * r) + (0.614 * g) + (0.062 * b));
+        var u = 128.0 + ((-0.101 * r) - (0.338 * g) + (0.439 * b));
+        var v = 128.0 + ((0.439 * r) - (0.399 * g) - (0.040 * b));
 
         return ((byte)Clamp(y), (byte)Clamp(u), (byte)Clamp(v));
     }

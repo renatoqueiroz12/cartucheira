@@ -10,11 +10,29 @@ namespace CartucheiraVideo.Presentation;
 /// do pipeline (Engine/Ndi) continua falando só UYVY entre si, mesmo princípio de "cada camada fala
 /// seu próprio vocabulário" já seguido no resto do projeto.
 ///
-/// Fórmula inversa da já usada por <see cref="BackgroundArtRenderer"/> — BT.601, faixa limitada
-/// (16-235 luma, 16-240 croma). Escreve direto num buffer BGRA32 fornecido por quem chama (nunca
-/// aloca um buffer novo por quadro) — pensado pra ser chamado a cada quadro recebido do Engine
-/// (callback de alta frequência, mesmo caminho que já alimenta o NDI), então alocação por quadro
-/// seria desperdício real.
+/// Correção pós-entrega (v1.0.140, 2026-12-23): fórmula BT.709, faixa limitada (16-235 luma,
+/// 16-240 croma) — trocada da BT.601 original (ver histórico abaixo) depois do usuário reportar
+/// perda de qualidade/legibilidade nas Telas "para todo tipo de fonte" e confirmar que os monitores
+/// são 1920x1080 (descartando o teto de resolução do canvas fixo como causa, ver
+/// arquitetura/sprint-2026-12-20-ndi-receptor.md). BT.601 é a matriz de cor do vídeo SD clássico
+/// (480i/576i) — praticamente todo conteúdo HD real (qualquer arquivo 1080p, que é o único tipo de
+/// conteúdo que passa por este canvas 1920x1080) é codificado em BT.709 pelo próprio LibVLC ao
+/// decodificar. Usar BT.601 pra interpretar amostras Y/Cb/Cr que na origem são BT.709 é um erro de
+/// colorimetria bem documentado (coeficientes de matriz errados) — produz uma imagem com cor
+/// visivelmente deslocada/"lavada" comparada ao original, exatamente o tipo de diferença que uma
+/// comparação lado a lado ("executando o vídeo direto numa tela" vs. "pela saída do nosso
+/// software", relatada já na v1.0.132) deixaria evidente, mesmo sem nenhuma perda de resolução
+/// envolvida. Coeficientes verificados contra duas fontes independentes (documentação de
+/// colorspaces do kernel Linux/v4l2, e o código-fonte do libyuv do Chromium) antes de trocar — mesmo
+/// rigor de verificação já exigido neste projeto pra qualquer valor numérico de conversão (ver
+/// histórico do bug de enum da v1.0.126).
+///
+/// Histórico: fórmula inversa da ORIGINALMENTE usada por <see cref="BackgroundArtRenderer"/>
+/// (também corrigida nesta versão, pra manter o ciclo arte-de-fundo→Telas consistente — ver
+/// comentário completo lá). Escreve direto num buffer BGRA32 fornecido por quem chama (nunca aloca
+/// um buffer novo por quadro) — pensado pra ser chamado a cada quadro recebido do Engine (callback
+/// de alta frequência, mesmo caminho que já alimenta o NDI), então alocação por quadro seria
+/// desperdício real.
 /// </summary>
 public static class UyvyBgraConverter
 {
@@ -127,12 +145,12 @@ public static class UyvyBgraConverter
         }
     }
 
-    /// <summary>BT.601, faixa limitada (16-235 luma, 16-240 croma) — mesma convenção de <c>BackgroundArtRenderer.RgbToYuv</c>, duplicada aqui de propósito (ver comentário de <see cref="ConvertFromBgra32"/>).</summary>
+    /// <summary>BT.709, faixa limitada (16-235 luma, 16-240 croma) — trocada de BT.601 na v1.0.140 (ver comentário de classe). Mesma convenção de <c>BackgroundArtRenderer.RgbToYuv</c>, duplicada aqui de propósito (ver comentário de <see cref="ConvertFromBgra32"/>).</summary>
     private static (byte Y, byte U, byte V) RgbToYuv(byte r, byte g, byte b)
     {
-        var y = 16.0 + ((0.257 * r) + (0.504 * g) + (0.098 * b));
-        var u = 128.0 + ((-0.148 * r) - (0.291 * g) + (0.439 * b));
-        var v = 128.0 + ((0.439 * r) - (0.368 * g) - (0.071 * b));
+        var y = 16.0 + ((0.183 * r) + (0.614 * g) + (0.062 * b));
+        var u = 128.0 + ((-0.101 * r) - (0.338 * g) + (0.439 * b));
+        var v = 128.0 + ((0.439 * r) - (0.399 * g) - (0.040 * b));
 
         return ((byte)Clamp(y), (byte)Clamp(u), (byte)Clamp(v));
     }
@@ -145,16 +163,16 @@ public static class UyvyBgraConverter
         dest[offset + 3] = 255; // A — sempre opaco, este quadro nunca tem transparência.
     }
 
-    /// <summary>Inversa de <c>BackgroundArtRenderer.RgbToYuv</c> — BT.601, faixa limitada.</summary>
+    /// <summary>Inversa de <c>BackgroundArtRenderer.RgbToYuv</c> — BT.709, faixa limitada (trocada de BT.601 na v1.0.140, ver comentário de classe). O multiplicador de luma (1.164 = 255/219) é o MESMO em BT.601 e BT.709 — vem só do intervalo de faixa limitada (16-235), independente da matriz Kr/Kb; só os coeficientes de croma mudam.</summary>
     private static (byte R, byte G, byte B) YuvToRgb(byte y, byte u, byte v)
     {
         var yF = y - 16.0;
         var uF = u - 128.0;
         var vF = v - 128.0;
 
-        var r = (1.164 * yF) + (1.596 * vF);
-        var g = (1.164 * yF) - (0.813 * vF) - (0.391 * uF);
-        var b = (1.164 * yF) + (2.018 * uF);
+        var r = (1.164 * yF) + (1.793 * vF);
+        var g = (1.164 * yF) - (0.533 * vF) - (0.213 * uF);
+        var b = (1.164 * yF) + (2.112 * uF);
 
         return ((byte)Clamp(r), (byte)Clamp(g), (byte)Clamp(b));
     }

@@ -134,11 +134,25 @@ public sealed class TeleprompterSettingsViewModel : ViewModelBase
         set => SetProperty(ref _sourceDeckSetting, value);
     }
 
-    /// <summary>Tamanho da fonte (pontos) do texto na janela de saída — clamp defensivo (12-200), mesmo padrão já usado por outras portas/campos numéricos deste programa.</summary>
+    /// <summary>
+    /// Tamanho da fonte (pontos) do texto na janela de saída — clamp defensivo, mesmo padrão já usado
+    /// por outras portas/campos numéricos deste programa.
+    ///
+    /// Teto subido 200 → 500 na v1.0.143 (2026-12-26, pedido do usuário "o 120 esta pequeno ainda,
+    /// precisamos arrumar uma solução" — numa tela 1920x1080 normal, 120pt ainda fica pequeno demais
+    /// pra ler de longe/num teleprompter físico; o teto antigo de 200 não era o problema em si — o
+    /// usuário só nunca tinha testado um valor maior porque 120 já parecia "grande" sem ter como
+    /// comparar — mas corrigir só a explicação não resolve: subir bem o teto dá espaço de sobra pra
+    /// ele achar o tamanho real que funciona pro olho/distância dele, sem precisar pedir de novo a
+    /// cada tentativa). Nenhum outro código depende deste número ser pequeno — a rolagem
+    /// (TextBox.ScrollToVerticalOffset/GetRectFromCharacterIndex) e a faixa de destaque
+    /// (TeleprompterOutputWindow.RecomputeHighlightClip, Sprint realce-linha) são só aritmética
+    /// proporcional ao FontSize atual, continuam corretas em qualquer tamanho.
+    /// </summary>
     public double FontSizePt
     {
         get => _fontSizePt;
-        set => SetProperty(ref _fontSizePt, Math.Clamp(value, 12, 200));
+        set => SetProperty(ref _fontSizePt, Math.Clamp(value, 12, 500));
     }
 
     /// <summary>"Realçar a linha atual" — ver comentário completo em <see cref="TeleprompterSettingsSnapshot.HighlightCurrentLine"/>.</summary>

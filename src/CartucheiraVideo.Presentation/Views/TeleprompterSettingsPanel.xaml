@@ -71,7 +71,7 @@
                     Correção pós-entrega (v1.0.142, 2026-12-26, "a fonte tentei aumentar e nao
                     consegui"): este campo usava UpdateSourceTrigger=PropertyChanged, igual a quase
                     todo outro campo de texto livre desta janela — mas FontSizePt (ver
-                    TeleprompterSettingsViewModel) faz Math.Clamp(valor, 12, 200) a CADA letra digitada,
+                    TeleprompterSettingsViewModel) faz Math.Clamp(valor, 12, 500) a CADA letra digitada,
                     e qualquer mudança de valor dispara PropertyChanged de volta pro binding, que
                     REESCREVE o Text deste TextBox na hora, no meio da digitação. Prático: ao apagar
                     "54" e tentar digitar "150", o primeiro "1" já vira 1.0 -> clamp pra 12 -> o campo é
@@ -79,8 +79,16 @@
                     cai) continuar digitando o número que o usuário queria. UpdateSourceTrigger=LostFocus
                     resolve na raiz: o valor só é lido (e só então clampado) quando o campo perde o foco
                     (Tab/clique fora) — a digitação em si nunca é interrompida no meio.
+
+                    Correção pós-entrega (v1.0.143, 2026-12-26, "o 120 esta pequeno ainda, precisamos
+                    arrumar uma solução"): teto subido de 200 pra 500 — numa tela 1920x1080 normal,
+                    120pt ainda é pouco pra ler de longe/num teleprompter físico. O texto de ajuda abaixo
+                    do campo deixa claro o intervalo aceito, já que antes não existia nenhuma pista na
+                    tela de até quanto dava pra tentar.
                 -->
                 <TextBox Text="{Binding FontSizePt, UpdateSourceTrigger=LostFocus}" Width="80" HorizontalAlignment="Left" />
+                <TextBlock Text="Valores aceitos: 12 a 500. Numa tela 1920x1080, experimente valores bem maiores (200, 300, 400...) até achar o tamanho confortável de ler à distância — não tem problema testar vários."
+                           Foreground="{DynamicResource Brush.TextFaint}" FontSize="{StaticResource FontSize.Micro}" TextWrapping="Wrap" MaxWidth="420" Margin="0,4,0,0" />
             </StackPanel>
 
             <!--

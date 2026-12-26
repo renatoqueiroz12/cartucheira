@@ -43,7 +43,36 @@ public partial class TeleprompterOutputWindow : Window
         WindowState = WindowState.Normal;
 
         var hwnd = new WindowInteropHelper(this).EnsureHandle();
+        ForceSoftwareRendering();
         SetWindowPos(hwnd, IntPtr.Zero, screen.Bounds.X, screen.Bounds.Y, screen.Bounds.Width, screen.Bounds.Height, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    /// <summary>
+    /// Correção pós-entrega (v1.0.146, 2026-12-26, "com essa config 150 nao mostra nada na tela
+    /// fisica" — confirmado pelo usuário vendo a tela física de verdade pela câmera de segurança,
+    /// descartando artefato de visualização remota por TeamViewer). Duas trocas de modo de texto
+    /// (v1.0.144 <see cref="TextFormattingMode"/>, v1.0.145 <see cref="TextRenderingMode"/>) só
+    /// empurraram o limite mais pra frente (de ~80pt pra 135-140pt com o realce ligado, 140-150pt
+    /// sem o realce) — nenhuma eliminou o limite de verdade, e não existe NENHUMA exceção
+    /// capturada em <c>crash.log</c> (confirmado pelo usuário: o arquivo nem existe). Ou seja, o
+    /// WPF genuinamente não desenha o texto nesses tamanhos, sem lançar erro nenhum — consistente
+    /// com um limite de cache/atlas de glifos da renderização acelerada por HARDWARE (GPU), que
+    /// historicamente falha silenciosamente (sem exceção) em fontes muito grandes/em negrito em
+    /// certas combinações de driver de vídeo.
+    ///
+    /// <see cref="HwndTarget.RenderMode"/> força renderização por SOFTWARE só NESTA janela — ao
+    /// contrário de <see cref="RenderOptions.ProcessRenderMode"/> (que afetaria o PROCESSO INTEIRO,
+    /// Decks/vídeo incluídos), este é por <see cref="HwndSource"/>, isolado só à janela do
+    /// Teleprompter. Chamado depois de <see cref="WindowInteropHelper.EnsureHandle"/> (aqui e em
+    /// <see cref="PositionOffScreen"/>), que garante o HWND — e, portanto, o <see cref="HwndSource"/>
+    /// — já existir.
+    /// </summary>
+    private void ForceSoftwareRendering()
+    {
+        if (PresentationSource.FromVisual(this) is HwndSource hwndSource)
+        {
+            hwndSource.CompositionTarget.RenderMode = RenderMode.SoftwareOnly;
+        }
     }
 
     [DllImport("user32.dll", SetLastError = true)]
@@ -70,6 +99,7 @@ public partial class TeleprompterOutputWindow : Window
         const int y = 0;
 
         var hwnd = new WindowInteropHelper(this).EnsureHandle();
+        ForceSoftwareRendering();
         SetWindowPos(hwnd, IntPtr.Zero, x, y, BackgroundArtRenderer.FrameWidth, BackgroundArtRenderer.FrameHeight, SWP_NOZORDER | SWP_NOACTIVATE);
     }
 

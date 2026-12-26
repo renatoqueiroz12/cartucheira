@@ -88,10 +88,32 @@ public partial class TeleprompterOutputWindow : Window
         HighlightTextBox.ScrollToHome();
     }
 
+    /// <summary>
+    /// Correção pós-entrega (v1.0.144, 2026-12-26, "coloco em 130 tamanho da fonte ele some da
+    /// tela"): acima deste tamanho (pontos), a janela troca de <see cref="TextFormattingMode.Display"/>
+    /// (ligado no Window inteiro desde a v1.0.103, pra eliminar tremedeira de ClearType durante a
+    /// rolagem) pra <see cref="TextFormattingMode.Ideal"/> (o modo padrão do WPF, sem o mesmo
+    /// problema). Investigação honesta: não achei nenhuma fonte confirmando por que "Display" falha
+    /// em fontes muito grandes (não é um limite documentado que localizei) — mas é a ÚNICA diferença
+    /// de configuração entre o texto normal (que sempre funcionou) e o caso relatado reproduzidamente
+    /// pelo usuário (full do texto sumindo so a partir de um tamanho grande), e trocar de modo é
+    /// reversível/barato (o único efeito colateral é a tremedeira de sub-pixel na rolagem, bem menos
+    /// grave que o texto sumir por inteiro). Fonte normal de teleprompter continua em "Display"
+    /// (sem tremedeira); só uma fonte deliberadamente enorme (acima do padrão de 54, bem acima do
+    /// antigo teto de 200) troca de modo.
+    /// </summary>
+    private const double DisplayFormattingMaxFontSize = 80;
+
     public void SetFontSize(double pointSize)
     {
         PromptTextBox.FontSize = pointSize;
         HighlightTextBox.FontSize = pointSize;
+
+        var formattingMode = pointSize > DisplayFormattingMaxFontSize
+            ? TextFormattingMode.Ideal
+            : TextFormattingMode.Display;
+        TextOptions.SetTextFormattingMode(PromptTextBox, formattingMode);
+        TextOptions.SetTextFormattingMode(HighlightTextBox, formattingMode);
 
         // A faixa de destaque (ver SetHighlightMode) tem a altura de UMA linha, calculada a partir do
         // tamanho de fonte — precisa ser recalculada toda vez que a fonte muda.

@@ -104,16 +104,36 @@ public partial class TeleprompterOutputWindow : Window
     /// </summary>
     private const double DisplayFormattingMaxFontSize = 80;
 
+    /// <summary>
+    /// Correção pós-entrega (v1.0.145, 2026-12-26) — a troca de <see cref="TextFormattingMode"/> da
+    /// v1.0.144 resolveu até 135pt (usuário confirmou, com print mostrando o realce funcionando), mas
+    /// em 140pt o texto voltou a sumir por completo — limite BEM apertado (entre 135 e 140), o que
+    /// sugere outro limite de renderização, não mais relacionado a LAYOUT de texto
+    /// (TextFormattingMode), e sim ao MOTOR DE ANTI-ALIASING (ClearType). <see cref="TextRenderingMode"/>
+    /// é uma propriedade SEPARADA de <see cref="TextFormattingMode"/> (uma controla como o texto é
+    /// MEDIDO/posicionado, a outra como cada glifo é DESENHADO/suavizado) — ClearType
+    /// (<see cref="TextRenderingMode.ClearType"/>, o padrão) tem, historicamente, limites de tamanho
+    /// de glifo em implementações WPF mais antigas/aceleradas por hardware, que não existem no modo
+    /// <see cref="TextRenderingMode.Grayscale"/> (suavização comum, sem o hinting de sub-pixel do
+    /// ClearType). Mesma lógica da v1.0.144: investigação honesta, sem fonte documentada localizada
+    /// confirmando a causa exata, mas é mais uma diferença de configuração plausível e a troca é
+    /// reversível/barata (o único efeito colateral é um anti-aliasing levemente diferente em fontes
+    /// grandes, não a tremedeira de sub-pixel de <see cref="TextFormattingMode"/> — aquela já está
+    /// coberta pelo fix da v1.0.144). Mesmo teto de <see cref="DisplayFormattingMaxFontSize"/> — as
+    /// duas trocas andam juntas, uma fonte "normal" de teleprompter nunca aciona nenhuma das duas.
+    /// </summary>
     public void SetFontSize(double pointSize)
     {
         PromptTextBox.FontSize = pointSize;
         HighlightTextBox.FontSize = pointSize;
 
-        var formattingMode = pointSize > DisplayFormattingMaxFontSize
-            ? TextFormattingMode.Ideal
-            : TextFormattingMode.Display;
+        var isLargeFont = pointSize > DisplayFormattingMaxFontSize;
+        var formattingMode = isLargeFont ? TextFormattingMode.Ideal : TextFormattingMode.Display;
+        var renderingMode = isLargeFont ? TextRenderingMode.Grayscale : TextRenderingMode.ClearType;
         TextOptions.SetTextFormattingMode(PromptTextBox, formattingMode);
         TextOptions.SetTextFormattingMode(HighlightTextBox, formattingMode);
+        TextOptions.SetTextRenderingMode(PromptTextBox, renderingMode);
+        TextOptions.SetTextRenderingMode(HighlightTextBox, renderingMode);
 
         // A faixa de destaque (ver SetHighlightMode) tem a altura de UMA linha, calculada a partir do
         // tamanho de fonte — precisa ser recalculada toda vez que a fonte muda.

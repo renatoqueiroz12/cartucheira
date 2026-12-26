@@ -76,14 +76,89 @@ public partial class TeleprompterOutputWindow : Window
     /// <summary>Troca o texto exibido (nova Lauda carregada no Deck fonte) e volta a rolagem pro início — chamado pelo <see cref="ViewModels.TeleprompterViewModel"/> toda vez que o texto muda.</summary>
     public void SetText(string text)
     {
-        PromptTextBox.Text = text ?? string.Empty;
+        var value = text ?? string.Empty;
+
+        // Correção pós-entrega (v1.0.142, 2026-12-26): HighlightTextBox precisa sempre do MESMO texto
+        // de PromptTextBox, mesmo no modo clássico (coluna escondida, Visibility="Collapsed") — assim
+        // ligar "Realçar a linha atual" depois, sem trocar de Lauda no meio, já encontra o texto certo
+        // ali, sem precisar de outra chamada.
+        PromptTextBox.Text = value;
+        HighlightTextBox.Text = value;
         PromptTextBox.ScrollToHome();
+        HighlightTextBox.ScrollToHome();
     }
 
     public void SetFontSize(double pointSize)
     {
         PromptTextBox.FontSize = pointSize;
+        HighlightTextBox.FontSize = pointSize;
+
+        // A faixa de destaque (ver SetHighlightMode) tem a altura de UMA linha, calculada a partir do
+        // tamanho de fonte — precisa ser recalculada toda vez que a fonte muda.
+        RecomputeHighlightClip();
     }
+
+    /// <summary>Correção pós-entrega (v1.0.142, 2026-12-26) — se o modo "Realçar a linha atual" (ver comentário completo no XAML) está ligado agora.</summary>
+    private bool _highlightMode;
+
+    /// <summary>
+    /// Liga/desliga o visual "Realçar a linha atual" — pedido do usuário mostrando um print de
+    /// teleprompter de TV: fundo branco, texto preto, e a linha exatamente na posição de leitura (a
+    /// mesma marcada antes só por <see cref="CueLine"/>, uma linha fina) ganha uma tarja preta com
+    /// texto branco. Ver comentário completo no XAML sobre como <see cref="HighlightTextBox"/>
+    /// (segunda cópia do texto, cores invertidas, recortada só na faixa da linha atual via
+    /// <see cref="RecomputeHighlightClip"/>) produz esse efeito sem precisar de RichTextBox/Runs por
+    /// linha. Falso (padrão) = visual clássico de sempre (fundo preto, texto branco, linha de
+    /// referência fina) — chamado pelo <c>TeleprompterViewModel.RefreshWindow</c> toda vez que a
+    /// Configuração é salva, igual a <see cref="SetMirror"/>/<see cref="SetFontSize"/>.
+    /// </summary>
+    public void SetHighlightMode(bool enabled)
+    {
+        _highlightMode = enabled;
+
+        RootGrid.Background = enabled ? Brushes.White : Brushes.Black;
+        PromptTextBox.Background = enabled ? Brushes.White : Brushes.Black;
+        PromptTextBox.Foreground = enabled ? Brushes.Black : Brushes.White;
+        HighlightTextBox.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+        CueLine.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
+
+        RecomputeHighlightClip();
+    }
+
+    /// <summary>
+    /// Correção pós-entrega (v1.0.142, 2026-12-26): recorta <see cref="HighlightTextBox"/> pra só a
+    /// faixa de UMA linha, na mesma posição fixa de <see cref="CueLine"/> (<see cref="PositionCueLine"/>,
+    /// <see cref="CueLineFraction"/> da altura da janela) — fora dessa faixa, a caixa inteira (fundo
+    /// preto, texto branco) fica invisível, deixando aparecer por baixo o <see cref="PromptTextBox"/>
+    /// normal (fundo branco, texto preto). Altura da faixa = <c>FontFamily.LineSpacing</c> (API do
+    /// próprio WPF pro espaçamento de linha recomendado da fonte, como múltiplo do tamanho em pontos —
+    /// não um valor chutado) vezes o tamanho de fonte atual. Chamado sempre que a fonte muda
+    /// (<see cref="SetFontSize"/>), o modo muda (<see cref="SetHighlightMode"/>) ou a janela é
+    /// redimensionada/carregada (<see cref="PositionCueLine"/>) — os mesmos três gatilhos que já
+    /// reposicionavam <see cref="CueLine"/> antes desta versão.
+    /// </summary>
+    private void RecomputeHighlightClip()
+    {
+        if (!_highlightMode || ActualWidth <= 0 || ActualHeight <= 0)
+        {
+            HighlightTextBox.Clip = null;
+            return;
+        }
+
+        var lineHeight = PromptTextBox.FontSize * PromptTextBox.FontFamily.LineSpacing;
+        var bandTop = ActualHeight * CueLineFraction;
+        HighlightTextBox.Clip = new RectangleGeometry(new Rect(0, bandTop, ActualWidth, lineHeight));
+    }
+
+    /// <summary>
+    /// Correção pós-entrega (v1.0.142, 2026-12-26): mantém <see cref="HighlightTextBox"/> rolando
+    /// EXATAMENTE junto com <see cref="PromptTextBox"/> — chamado depois de toda operação que muda a
+    /// posição de rolagem (setas/roda do mouse, controle remoto, acompanhamento por voz). Sem isto, no
+    /// modo "Realçar a linha atual" o texto visível dentro da faixa preta ficaria dessincronizado do
+    /// texto por baixo, mostrando a linha ERRADA em destaque. Seguro chamar mesmo no modo clássico
+    /// (<see cref="HighlightTextBox"/> escondida, custo irrelevante de manter sua rolagem em dia).
+    /// </summary>
+    private void SyncHighlightScroll() => HighlightTextBox.ScrollToVerticalOffset(PromptTextBox.VerticalOffset);
 
     /// <summary>Sprint Controle-Remoto-TP, parte 3 (2026-11-17, pedido do usuário "o que tiver no tp precisa aparecer ali... com os controles de tp"): guardado separado do próprio <see cref="ScaleTransform"/> porque não dá pra "perguntar" pro <see cref="Transform"/> atual se ele é a identidade ou um espelho sem comparar referência — mais simples ter o bool de verdade. Lido por <see cref="IsMirrored"/>, que o <c>TeleprompterViewModel</c> expõe pro espelho da dashboard web saber se deve espelhar o texto também.</summary>
     private bool _mirrored;
@@ -138,6 +213,7 @@ public partial class TeleprompterOutputWindow : Window
         var targetContentY = PromptTextBox.VerticalOffset + rect.Top;
         var desiredViewportY = PromptTextBox.ViewportHeight * CueLineFraction;
         PromptTextBox.ScrollToVerticalOffset(Math.Max(0, targetContentY - desiredViewportY));
+        SyncHighlightScroll();
     }
 
     /// <summary>Controle manual sempre disponível — setas/Page Up/Down tratadas aqui (a própria janela, não o TextBox — ver comentário no XAML sobre Focusable="False") porque o TextBox nunca recebe foco de teclado. Chama os mesmos wrappers públicos de <see cref="StepScrollUp"/>/<see cref="StepScrollDown"/>/etc. usados pelo controle remoto (Sprint Controle-Remoto-TP, parte 3, 2026-11-17) — local (teclado) e remoto (dashboard web) sempre executam exatamente o mesmo código, nunca duas implementações da mesma ação.</summary>
@@ -167,6 +243,7 @@ public partial class TeleprompterOutputWindow : Window
                 break;
             case Key.End:
                 PromptTextBox.ScrollToEnd();
+                SyncHighlightScroll();
                 e.Handled = true;
                 break;
         }
@@ -203,15 +280,35 @@ public partial class TeleprompterOutputWindow : Window
     /// partir de uma ação vinda da dashboard web. Nenhuma lógica nova aqui, só expõe o que o
     /// <see cref="PromptTextBox"/> (um <c>TextBox</c> comum) já sabe fazer.
     /// </summary>
-    public void StepScrollUp() => PromptTextBox.LineUp();
+    public void StepScrollUp()
+    {
+        PromptTextBox.LineUp();
+        SyncHighlightScroll();
+    }
 
-    public void StepScrollDown() => PromptTextBox.LineDown();
+    public void StepScrollDown()
+    {
+        PromptTextBox.LineDown();
+        SyncHighlightScroll();
+    }
 
-    public void PageScrollUp() => PromptTextBox.PageUp();
+    public void PageScrollUp()
+    {
+        PromptTextBox.PageUp();
+        SyncHighlightScroll();
+    }
 
-    public void PageScrollDown() => PromptTextBox.PageDown();
+    public void PageScrollDown()
+    {
+        PromptTextBox.PageDown();
+        SyncHighlightScroll();
+    }
 
-    public void ScrollToStart() => PromptTextBox.ScrollToHome();
+    public void ScrollToStart()
+    {
+        PromptTextBox.ScrollToHome();
+        SyncHighlightScroll();
+    }
 
     /// <summary>
     /// Sprint Controle-Remoto-TP, parte 3 (2026-11-17) — avança (ou recua, se <paramref name="pixels"/>
@@ -221,7 +318,11 @@ public partial class TeleprompterOutputWindow : Window
     /// escolhida). <see cref="TextBoxBase.ScrollToVerticalOffset"/> já satura sozinho nos limites
     /// (0 e o fim do conteúdo) — não precisa clamping manual aqui.
     /// </summary>
-    public void AdvanceScrollByPixels(double pixels) => PromptTextBox.ScrollToVerticalOffset(PromptTextBox.VerticalOffset + pixels);
+    public void AdvanceScrollByPixels(double pixels)
+    {
+        PromptTextBox.ScrollToVerticalOffset(PromptTextBox.VerticalOffset + pixels);
+        SyncHighlightScroll();
+    }
 
     /// <summary>
     /// Sprint Controle-Remoto-TP, parte 3 (2026-11-17) — posição de rolagem atual como fração 0..1
@@ -245,11 +346,17 @@ public partial class TeleprompterOutputWindow : Window
     {
         var overflow = Math.Max(0, PromptTextBox.ExtentHeight - PromptTextBox.ViewportHeight);
         PromptTextBox.ScrollToVerticalOffset(Math.Clamp(fraction, 0, 1) * overflow);
+        SyncHighlightScroll();
     }
 
     private void PositionCueLine()
     {
         CueLine.Margin = new Thickness(0, ActualHeight * CueLineFraction, 0, 0);
+
+        // Correção pós-entrega (v1.0.142, 2026-12-26): mesmos dois gatilhos que já reposicionavam
+        // CueLine (SizeChanged/Loaded, ver construtor) também precisam recalcular a faixa de destaque
+        // — ela depende de ActualHeight, igual à linha de referência fina que substitui.
+        RecomputeHighlightClip();
     }
 
     /// <summary>

@@ -82,6 +82,19 @@ public sealed class TeleprompterSettingsSnapshot
     public double FontSizePt { get; set; } = 54;
 
     /// <summary>
+    /// Correção pós-entrega (v1.0.142, 2026-12-26) — pedido do usuário mostrando um print de um
+    /// teleprompter de emissora de TV: fundo branco, texto preto, e a linha que está sendo lida AGORA
+    /// com uma tarja preta e o texto dela em branco (destaque de alto contraste, comum em
+    /// teleprompters profissionais — ajuda o apresentador a nunca perder a linha de leitura mesmo
+    /// olhando rápido). Falso (padrão) = visual clássico já existente deste projeto (fundo preto,
+    /// texto branco o tempo todo, linha de leitura marcada só por uma linha fina de referência) — não
+    /// muda o comportamento de ninguém que já usa o Teleprompter sem pedir esta opção. Ver
+    /// <c>Presentation.Views.TeleprompterOutputWindow.SetHighlightMode</c> pela implementação (duas
+    /// caixas de texto sincronizadas, uma recortada só na faixa da linha atual).
+    /// </summary>
+    public bool HighlightCurrentLine { get; set; }
+
+    /// <summary>
     /// Sprint Teleprompter-NDI (2026-11-17) — pedido do usuário logo depois da entrega da v1.0.93
     /// ("como ainda preciso colocar placa de vídeo com mais saídas, [...] vamos colocar para o
     /// teleprompter gerar tb em ndi"): em vez de depender de uma saída física de monitor (a placa de

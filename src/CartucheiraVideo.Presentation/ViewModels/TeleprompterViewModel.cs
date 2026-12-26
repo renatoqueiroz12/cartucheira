@@ -717,6 +717,12 @@ public sealed class TeleprompterViewModel : IDisposable
 
         _window.SetMirror(settings.MirrorMode);
         _window.SetFontSize(settings.FontSizePt);
+
+        // Correção pós-entrega (v1.0.142, 2026-12-26): "Realçar a linha atual" — ver comentário
+        // completo em TeleprompterSettingsSnapshot.HighlightCurrentLine e
+        // TeleprompterOutputWindow.SetHighlightMode. Chamado DEPOIS de SetFontSize de propósito: a
+        // faixa de destaque recalculada por SetHighlightMode depende do tamanho de fonte já aplicado.
+        _window.SetHighlightMode(settings.HighlightCurrentLine);
     }
 
     /// <summary>

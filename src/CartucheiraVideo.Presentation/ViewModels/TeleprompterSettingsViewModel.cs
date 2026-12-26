@@ -43,6 +43,7 @@ public sealed class TeleprompterSettingsViewModel : ViewModelBase
     private bool _voiceTrackingEnabled;
     private TeleprompterSourceDeck _sourceDeckSetting;
     private double _fontSizePt;
+    private bool _highlightCurrentLine;
     private bool _ndiEnabled;
     private string _ndiChannelName;
 
@@ -72,6 +73,7 @@ public sealed class TeleprompterSettingsViewModel : ViewModelBase
         _voiceTrackingEnabled = teleprompter.VoiceTrackingEnabled;
         _sourceDeckSetting = teleprompter.SourceDeckSetting;
         _fontSizePt = teleprompter.FontSizePt;
+        _highlightCurrentLine = teleprompter.HighlightCurrentLine;
         _ndiEnabled = teleprompter.NdiEnabled;
         _ndiChannelName = teleprompter.NdiChannelName ?? string.Empty;
     }
@@ -139,6 +141,13 @@ public sealed class TeleprompterSettingsViewModel : ViewModelBase
         set => SetProperty(ref _fontSizePt, Math.Clamp(value, 12, 200));
     }
 
+    /// <summary>"Realçar a linha atual" — ver comentário completo em <see cref="TeleprompterSettingsSnapshot.HighlightCurrentLine"/>.</summary>
+    public bool HighlightCurrentLine
+    {
+        get => _highlightCurrentLine;
+        set => SetProperty(ref _highlightCurrentLine, value);
+    }
+
     /// <summary>
     /// Sprint Teleprompter-NDI (2026-11-17) — liga/desliga a saída NDI do Teleprompter,
     /// independente da <see cref="SelectedScreenDeviceName"/> (ver comentário completo em
@@ -168,6 +177,7 @@ public sealed class TeleprompterSettingsViewModel : ViewModelBase
         teleprompter.VoiceTrackingEnabled = VoiceTrackingEnabled;
         teleprompter.SourceDeckSetting = SourceDeckSetting;
         teleprompter.FontSizePt = FontSizePt;
+        teleprompter.HighlightCurrentLine = HighlightCurrentLine;
         teleprompter.NdiEnabled = NdiEnabled;
         teleprompter.NdiChannelName = string.IsNullOrWhiteSpace(NdiChannelName) ? null : NdiChannelName.Trim();
     }

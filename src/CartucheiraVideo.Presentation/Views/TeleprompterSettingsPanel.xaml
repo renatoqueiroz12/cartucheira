@@ -67,7 +67,34 @@
 
             <StackPanel Style="{StaticResource Theme.FieldGroup}">
                 <TextBlock Text="Tamanho da fonte (pontos)" Style="{StaticResource Theme.FieldLabel}" />
-                <TextBox Text="{Binding FontSizePt, UpdateSourceTrigger=PropertyChanged}" Width="80" HorizontalAlignment="Left" />
+                <!--
+                    Correção pós-entrega (v1.0.142, 2026-12-26, "a fonte tentei aumentar e nao
+                    consegui"): este campo usava UpdateSourceTrigger=PropertyChanged, igual a quase
+                    todo outro campo de texto livre desta janela — mas FontSizePt (ver
+                    TeleprompterSettingsViewModel) faz Math.Clamp(valor, 12, 200) a CADA letra digitada,
+                    e qualquer mudança de valor dispara PropertyChanged de volta pro binding, que
+                    REESCREVE o Text deste TextBox na hora, no meio da digitação. Prático: ao apagar
+                    "54" e tentar digitar "150", o primeiro "1" já vira 1.0 -> clamp pra 12 -> o campo é
+                    reescrito pra "12" sozinho, atrapalhando (ou impedindo, dependendo de onde o cursor
+                    cai) continuar digitando o número que o usuário queria. UpdateSourceTrigger=LostFocus
+                    resolve na raiz: o valor só é lido (e só então clampado) quando o campo perde o foco
+                    (Tab/clique fora) — a digitação em si nunca é interrompida no meio.
+                -->
+                <TextBox Text="{Binding FontSizePt, UpdateSourceTrigger=LostFocus}" Width="80" HorizontalAlignment="Left" />
+            </StackPanel>
+
+            <!--
+                Correção pós-entrega (v1.0.142, 2026-12-26) — pedido do usuário com print de um
+                teleprompter de TV: fundo branco, texto preto, linha de leitura atual com tarja preta e
+                texto branco (alto contraste). Ver TeleprompterOutputWindow.SetHighlightMode.
+            -->
+            <StackPanel Style="{StaticResource Theme.FieldGroup}" Orientation="Horizontal">
+                <CheckBox IsChecked="{Binding HighlightCurrentLine}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <StackPanel>
+                    <TextBlock Text="Realçar a linha atual (fundo branco, linha em leitura com tarja preta)" Style="{StaticResource Theme.FieldLabel}" Margin="0,0,0,2" />
+                    <TextBlock Text="Troca o visual clássico (fundo preto, texto branco) por fundo branco com texto preto — a linha exatamente na posição de leitura (mesma marca que antes era só uma linha fina) ganha uma tarja preta com o texto dela em branco, pra nunca perder o lugar certo numa olhada rápida."
+                               Foreground="{DynamicResource Brush.TextFaint}" FontSize="{StaticResource FontSize.Micro}" TextWrapping="Wrap" MaxWidth="420" />
+                </StackPanel>
             </StackPanel>
 
             <TextBlock Text="Acompanhamento automático por voz" Style="{StaticResource Theme.SectionTitle}" Margin="0,24,0,10" />

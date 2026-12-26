@@ -44,6 +44,22 @@
         O espelhamento (modo invertido) é um RenderTransform ScaleX="-1" no Grid raiz — espelha TUDO
         visualmente; um vidro/espelho físico de 45° na frente da câmera desfaz essa inversão de
         novo, devolvendo o texto legível pro apresentador (ver TeleprompterSettingsSnapshot.MirrorMode).
+
+        Correção pós-entrega (v1.0.142, 2026-12-26) — "Realçar a linha atual"
+        (TeleprompterSettingsSnapshot.HighlightCurrentLine): HighlightTextBox é uma SEGUNDA cópia do
+        mesmo texto, empilhada exatamente por cima de PromptTextBox (mesma célula do Grid, mesma
+        fonte/tamanho/padding/largura — sincronizada em código, ver SetHighlightMode/SetText/
+        SetFontSize/todo método de rolagem em TeleprompterOutputWindow.xaml.cs), só que com as cores
+        INVERTIDAS (fundo preto, texto branco). Sozinha ela cobriria a tela inteira de preto — o que a
+        torna útil é um Clip (retângulo recortado, calculado em PositionCueLine/RecomputeHighlightClip)
+        do tamanho de UMA linha, na mesma posição fixa onde antes só existia a linha de referência fina
+        (CueLine, Sprint Teleprompter original) — fora desse recorte, HighlightTextBox fica
+        completamente invisível (Clip restringe TANTO o fundo quanto o texto dela), deixando aparecer
+        por baixo o PromptTextBox normal (fundo branco, texto preto, ver SetHighlightMode). Resultado:
+        uma faixa preta com texto branco, do tamanho exato de uma linha, fixa na tela, com o resto do
+        texto em preto sobre fundo branco rolando por baixo — efeito de teleprompter profissional
+        pedido pelo usuário (print mostrado: fundo branco, tarja preta na linha sendo lida). IsHitTestVisible="False" nas duas camadas novas/CueLine por clareza (o controle de
+        teclado/roda do mouse já é tratado inteiramente pela JANELA, nunca por um elemento filho).
     -->
     <Grid x:Name="RootGrid" Background="Black" RenderTransformOrigin="0.5,0.5">
         <TextBox x:Name="PromptTextBox"
@@ -62,7 +78,26 @@
                  VerticalScrollBarVisibility="Hidden"
                  HorizontalScrollBarVisibility="Disabled" />
 
-        <!-- Linha de referência (fixa, onde o texto "deveria" estar sendo lido agora) — ajuda o apresentador a manter o olhar num ponto fixo, mesmo princípio do "Cue Indicator" de teleprompters comerciais. Puramente visual, não afeta rolagem. -->
-        <Border x:Name="CueLine" Height="2" Background="#552D7DFF" VerticalAlignment="Top" />
+        <!-- Ver comentário completo acima (v1.0.142) — segunda cópia do texto, cores invertidas, só visível dentro do recorte de uma linha calculado em código. Escondida por padrão (modo clássico). -->
+        <TextBox x:Name="HighlightTextBox"
+                 Visibility="Collapsed"
+                 IsHitTestVisible="False"
+                 IsReadOnly="True"
+                 IsReadOnlyCaretVisible="False"
+                 Focusable="False"
+                 BorderThickness="0"
+                 Background="Black"
+                 Foreground="White"
+                 FontFamily="Segoe UI"
+                 FontWeight="Bold"
+                 TextWrapping="Wrap"
+                 TextAlignment="Left"
+                 AcceptsReturn="True"
+                 Padding="60,40"
+                 VerticalScrollBarVisibility="Hidden"
+                 HorizontalScrollBarVisibility="Disabled" />
+
+        <!-- Linha de referência (fixa, onde o texto "deveria" estar sendo lido agora) — ajuda o apresentador a manter o olhar num ponto fixo, mesmo princípio do "Cue Indicator" de teleprompters comerciais. Puramente visual, não afeta rolagem. Escondida no modo "Realçar a linha atual" (a tarja preta já marca a posição sozinha). -->
+        <Border x:Name="CueLine" Height="2" Background="#552D7DFF" VerticalAlignment="Top" IsHitTestVisible="False" />
     </Grid>
 </Window>

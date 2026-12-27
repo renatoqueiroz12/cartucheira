@@ -87,7 +87,26 @@
                     tela de até quanto dava pra tentar.
                 -->
                 <TextBox Text="{Binding FontSizePt, UpdateSourceTrigger=LostFocus}" Width="80" HorizontalAlignment="Left" />
-                <TextBlock Text="Valores aceitos: 12 a 500. Numa tela 1920x1080, experimente valores bem maiores (200, 300, 400...) até achar o tamanho confortável de ler à distância — não tem problema testar vários."
+                <TextBlock Text="Valores aceitos: 12 a 500. Mas numa fonte muito grande (acima de uns 130-150, menos ainda com Espelho/Realce ligados) o WPF pode simplesmente não desenhar o texto — sem aviso nenhum (ver investigação v1.0.144 a v1.0.146). Pra texto ainda maior sem esse risco, use o campo &quot;Ampliação&quot; abaixo em vez de subir este número."
+                           Foreground="{DynamicResource Brush.TextFaint}" FontSize="{StaticResource FontSize.Micro}" TextWrapping="Wrap" MaxWidth="420" Margin="0,4,0,0" />
+            </StackPanel>
+
+            <StackPanel Style="{StaticResource Theme.FieldGroup}">
+                <TextBlock Text="Ampliação (%)" Style="{StaticResource Theme.FieldLabel}" />
+                <!--
+                    Correção pós-entrega (v1.0.147, 2026-12-26, pedido do usuário "quero ter opção de
+                    trabalhar com letras maiores... um teste é colocar porcentagem como tem em outros
+                    software (word/excel)... se aumenta a % ele amplia"): depois de confirmar (v1.0.144
+                    a v1.0.146) que o WPF tem um limite de verdade pra renderizar GLIFOS muito grandes
+                    (o campo "Tamanho da fonte" acima soma em algum ponto entre uns 130 e 170, sem erro
+                    nenhum, dependendo de Espelho/Realce), este campo NÃO aumenta o FontSize real do
+                    WPF — ele amplia o resultado JÁ DESENHADO (RenderTransform, igual o zoom do Word/
+                    Excel). 100% = tamanho normal (igual a não usar este campo). Mesmo cuidado de
+                    binding do campo de fonte acima (ZoomPercent também clampa a cada mudança) —
+                    UpdateSourceTrigger=LostFocus pelo mesmo motivo.
+                -->
+                <TextBox Text="{Binding ZoomPercent, UpdateSourceTrigger=LostFocus}" Width="80" HorizontalAlignment="Left" />
+                <TextBlock Text="100% = tamanho normal. Valores aceitos: 50 a 400. Amplia o texto já desenhado (como o zoom do Word/Excel) sem o risco de a tela ficar em branco — use isto, em vez do &quot;Tamanho da fonte&quot;, pra deixar a letra ainda maior."
                            Foreground="{DynamicResource Brush.TextFaint}" FontSize="{StaticResource FontSize.Micro}" TextWrapping="Wrap" MaxWidth="420" Margin="0,4,0,0" />
             </StackPanel>
 

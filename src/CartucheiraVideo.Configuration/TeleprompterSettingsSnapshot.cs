@@ -82,6 +82,21 @@ public sealed class TeleprompterSettingsSnapshot
     public double FontSizePt { get; set; } = 54;
 
     /// <summary>
+    /// Correção pós-entrega (v1.0.147, 2026-12-26, pedido do usuário "quero ter opção de trabalhar
+    /// com letras maiores... um teste é colocar porcentagem como tem em outros software (word/
+    /// excel)... se aumenta a % ele amplia"): investigação longa (v1.0.144 a v1.0.146, ver
+    /// <c>arquitetura/versao-atual.md</c>) confirmou um limite real do WPF pra renderizar GLIFOS
+    /// muito grandes (<see cref="FontSizePt"/> alto) — o texto some silenciosamente acima de um
+    /// certo tamanho, piorando com <see cref="MirrorMode"/>/<see cref="HighlightCurrentLine"/>
+    /// ligados. Esta opção separada AMPLIA O RESULTADO JÁ DESENHADO (como o zoom do Word/Excel),
+    /// 100 = tamanho normal (sem ampliação) — o texto continua sendo desenhado por dentro no
+    /// <see cref="FontSizePt"/> normal (seguro), e só o resultado final na tela é escalado, sem
+    /// nunca pedir ao WPF pra desenhar um glifo gigante. Ver
+    /// <c>Presentation.Views.TeleprompterOutputWindow.SetZoom</c>.
+    /// </summary>
+    public double ZoomPercent { get; set; } = 100;
+
+    /// <summary>
     /// Correção pós-entrega (v1.0.142, 2026-12-26) — pedido do usuário mostrando um print de um
     /// teleprompter de emissora de TV: fundo branco, texto preto, e a linha que está sendo lida AGORA
     /// com uma tarja preta e o texto dela em branco (destaque de alto contraste, comum em

@@ -716,6 +716,13 @@ public sealed class TeleprompterViewModel : IDisposable
         }
 
         _window.SetMirror(settings.MirrorMode);
+
+        // Correção pós-entrega (v1.0.147, 2026-12-26): "Ampliação (%)" — ver comentário completo em
+        // TeleprompterSettingsSnapshot.ZoomPercent e TeleprompterOutputWindow.SetZoom/ApplyRootTransform
+        // (combina com SetMirror numa única ScaleTransform — a ordem entre as duas chamadas não
+        // importa, cada uma recalcula a transform inteira usando os dois valores guardados).
+        _window.SetZoom(settings.ZoomPercent);
+
         _window.SetFontSize(settings.FontSizePt);
 
         // Correção pós-entrega (v1.0.142, 2026-12-26): "Realçar a linha atual" — ver comentário

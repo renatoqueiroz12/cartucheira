@@ -43,6 +43,7 @@ public sealed class TeleprompterSettingsViewModel : ViewModelBase
     private bool _voiceTrackingEnabled;
     private TeleprompterSourceDeck _sourceDeckSetting;
     private double _fontSizePt;
+    private double _zoomPercent;
     private bool _highlightCurrentLine;
     private bool _ndiEnabled;
     private string _ndiChannelName;
@@ -73,6 +74,7 @@ public sealed class TeleprompterSettingsViewModel : ViewModelBase
         _voiceTrackingEnabled = teleprompter.VoiceTrackingEnabled;
         _sourceDeckSetting = teleprompter.SourceDeckSetting;
         _fontSizePt = teleprompter.FontSizePt;
+        _zoomPercent = teleprompter.ZoomPercent;
         _highlightCurrentLine = teleprompter.HighlightCurrentLine;
         _ndiEnabled = teleprompter.NdiEnabled;
         _ndiChannelName = teleprompter.NdiChannelName ?? string.Empty;
@@ -155,6 +157,22 @@ public sealed class TeleprompterSettingsViewModel : ViewModelBase
         set => SetProperty(ref _fontSizePt, Math.Clamp(value, 12, 500));
     }
 
+    /// <summary>
+    /// Ampliação (%, zoom estilo Word/Excel) — ver comentário completo em
+    /// <see cref="TeleprompterSettingsSnapshot.ZoomPercent"/>. Clamp defensivo 50-400: abaixo de 50%
+    /// o texto ficaria pequeno demais pra fazer sentido como "zoom" (o operador usaria
+    /// <see cref="FontSizePt"/> pra isso), acima de 400% o texto já sairia muito da tela mesmo num
+    /// tamanho de fonte pequeno — mesmo cuidado de <see cref="FontSizePt"/>: o setter clampa a CADA
+    /// mudança de valor, então o binding do campo (ver <c>TeleprompterSettingsPanel.xaml</c>) precisa
+    /// ser <c>UpdateSourceTrigger=LostFocus</c>, nunca <c>PropertyChanged</c> (mesmo bug já corrigido
+    /// pro campo de fonte na v1.0.142 — ver comentário lá).
+    /// </summary>
+    public double ZoomPercent
+    {
+        get => _zoomPercent;
+        set => SetProperty(ref _zoomPercent, Math.Clamp(value, 50, 400));
+    }
+
     /// <summary>"Realçar a linha atual" — ver comentário completo em <see cref="TeleprompterSettingsSnapshot.HighlightCurrentLine"/>.</summary>
     public bool HighlightCurrentLine
     {
@@ -191,6 +209,7 @@ public sealed class TeleprompterSettingsViewModel : ViewModelBase
         teleprompter.VoiceTrackingEnabled = VoiceTrackingEnabled;
         teleprompter.SourceDeckSetting = SourceDeckSetting;
         teleprompter.FontSizePt = FontSizePt;
+        teleprompter.ZoomPercent = ZoomPercent;
         teleprompter.HighlightCurrentLine = HighlightCurrentLine;
         teleprompter.NdiEnabled = NdiEnabled;
         teleprompter.NdiChannelName = string.IsNullOrWhiteSpace(NdiChannelName) ? null : NdiChannelName.Trim();

@@ -235,19 +235,60 @@ public partial class TeleprompterOutputWindow : Window
     /// <summary>Sprint Controle-Remoto-TP, parte 3 (2026-11-17, pedido do usuário "o que tiver no tp precisa aparecer ali... com os controles de tp"): guardado separado do próprio <see cref="ScaleTransform"/> porque não dá pra "perguntar" pro <see cref="Transform"/> atual se ele é a identidade ou um espelho sem comparar referência — mais simples ter o bool de verdade. Lido por <see cref="IsMirrored"/>, que o <c>TeleprompterViewModel</c> expõe pro espelho da dashboard web saber se deve espelhar o texto também.</summary>
     private bool _mirrored;
 
-    /// <summary>Espelha o texto horizontalmente (ver comentário no XAML) — liga/desliga um <see cref="ScaleTransform"/> no Grid raiz.</summary>
+    /// <summary>
+    /// Correção pós-entrega (v1.0.147, 2026-12-26) — fator de ampliação (ver <see cref="SetZoom"/>),
+    /// guardado pelo mesmo motivo de <see cref="_mirrored"/>: a <see cref="ScaleTransform"/> combina
+    /// os dois efeitos (espelho + zoom) num só, então precisa lembrar os dois valores pra recalcular
+    /// a transform inteira toda vez que QUALQUER um dos dois muda.
+    /// </summary>
+    private double _zoomFactor = 1.0;
+
+    /// <summary>Espelha o texto horizontalmente (ver comentário no XAML) — liga/desliga a parte de espelho da <see cref="ScaleTransform"/> combinada do Grid raiz (ver <see cref="ApplyRootTransform"/>).</summary>
     public void SetMirror(bool mirrored)
     {
-        // RenderTransform (não LayoutTransform): só espelha os PIXELS já desenhados, sem forçar
-        // um novo passo de layout — RenderTransformOrigin="0.5,0.5" (XAML) garante que o espelho
-        // gira em torno do centro da janela, não do canto, então o conteúdo continua ocupando a
-        // tela inteira em vez de "sair" pela esquerda.
-        RootGrid.RenderTransform = mirrored ? new ScaleTransform(-1, 1) : Transform.Identity;
         _mirrored = mirrored;
+        ApplyRootTransform();
     }
 
     /// <summary>Sprint Controle-Remoto-TP, parte 3 (2026-11-17) — exposto pro <c>TeleprompterViewModel</c> relatar o estado atual pro espelho da dashboard web (ver <see cref="SetMirror"/>).</summary>
     public bool IsMirrored => _mirrored;
+
+    /// <summary>
+    /// Correção pós-entrega (v1.0.147, 2026-12-26, pedido do usuário "quero ter opção de trabalhar
+    /// com letras maiores... um teste é colocar porcentagem como tem em outros software (word/
+    /// excel)... se aumenta a % ele amplia"): depois de uma investigação longa (v1.0.144 a v1.0.146)
+    /// ficou confirmado que o WPF tem um limite de verdade pra RENDERIZAR GLIFOS muito grandes
+    /// (<see cref="SetFontSize"/> alto) — o texto some silenciosamente acima de um certo tamanho, sem
+    /// exceção nenhuma (confirmado: <c>crash.log</c> nem existe), e o limite fica ainda menor com
+    /// "Modo invertido"/"Realçar a linha atual" ligados (cada um consome parte do mesmo limite — ver
+    /// <c>arquitetura/versao-atual.md</c>, v1.0.144 a v1.0.146, pro histórico completo da
+    /// investigação). Em vez de continuar tentando aumentar o FontSize real do WPF (esbarra sempre
+    /// no mesmo tipo de limite, só em tamanhos diferentes), este método AMPLIA O RESULTADO JÁ
+    /// DESENHADO — exatamente como o zoom do Word/Excel: o texto continua sendo desenhado por dentro
+    /// num tamanho de fonte seguro (o valor normal de <see cref="SetFontSize"/>), e esta
+    /// <see cref="ScaleTransform"/> amplia os PIXELS já renderizados por cima — nunca pede ao WPF pra
+    /// desenhar um glifo gigante, então não tem o menor risco de esbarrar no mesmo limite de novo
+    /// (é só escalar uma imagem já pronta, não redesenhar texto maior).
+    /// </summary>
+    public void SetZoom(double percent)
+    {
+        _zoomFactor = percent / 100.0;
+        ApplyRootTransform();
+    }
+
+    /// <summary>
+    /// Combina espelho (<see cref="_mirrored"/>) e zoom (<see cref="_zoomFactor"/>) numa ÚNICA
+    /// <see cref="ScaleTransform"/> no Grid raiz — RenderTransform (não LayoutTransform): só
+    /// transforma os PIXELS já desenhados, sem forçar um novo passo de layout —
+    /// <c>RenderTransformOrigin="0.5,0.5"</c> (XAML) garante que espelho/zoom giram em torno do
+    /// centro da janela, não do canto, então o conteúdo continua centralizado em vez de "sair" pra
+    /// um lado.
+    /// </summary>
+    private void ApplyRootTransform()
+    {
+        var scaleX = _mirrored ? -_zoomFactor : _zoomFactor;
+        RootGrid.RenderTransform = new ScaleTransform(scaleX, _zoomFactor);
+    }
 
     /// <summary>Sprint Controle-Remoto-TP, parte 3 (2026-11-17) — idem, tamanho de fonte atual (ver <see cref="SetFontSize"/>), pro espelho da dashboard web escalar o texto na mesma proporção.</summary>
     public double CurrentFontSize => PromptTextBox.FontSize;

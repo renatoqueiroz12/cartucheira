@@ -2646,10 +2646,10 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
     /// Identificadores ESTÁVEIS (<see cref="MonitorResolver.GetStableId"/>, Sprint Telas-ID-Estável
     /// 2026-12-09 — antes desta sprint era <see cref="System.Windows.Forms.Screen.DeviceName"/> cru)
     /// de todo monitor que hospeda AGORA alguma janela de verdade da própria Cartucheira (MainWindow,
-    /// SettingsWindow, diálogos etc.) — nunca as próprias <see cref="ScreenOutputWindow"/> (seria
-    /// sempre verdade e anularia a checagem). Falha honesta: qualquer problema ao resolver a tela de
-    /// uma janela específica apenas ignora aquela janela, nunca derruba o
-    /// <see cref="RefreshScreenOutputs"/> inteiro.
+    /// SettingsWindow, diálogos etc.) — nunca as próprias <see cref="ScreenOutputWindow"/>/
+    /// <see cref="TeleprompterOutputWindow"/> (seria sempre verdade e anularia a checagem). Falha
+    /// honesta: qualquer problema ao resolver a tela de uma janela específica apenas ignora aquela
+    /// janela, nunca derruba o <see cref="RefreshScreenOutputs"/> inteiro.
     ///
     /// Fix v1.0.57 (2026-11-11): visibilidade elevada de <c>private</c> pra <c>internal</c> —
     /// incidente real: o usuário confundiu "Tela 1"/"Tela 2" na aba Configurações com a ordem
@@ -2659,6 +2659,25 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
     /// "entendido errado" os monitores. <see cref="DeckSettingsViewModel.BuildAvailableScreens"/>
     /// agora chama este método pra marcar visualmente, na própria lista, qual linha é o monitor
     /// atual — ver <see cref="ScreenOptionViewModel.IsOperatorScreen"/>.
+    ///
+    /// Correção pós-entrega (v1.0.151, 2026-12-27, causa raiz real do "precisa salvar duas vezes" do
+    /// Teleprompter — finalmente confirmada pelos logs de diagnóstico da v1.0.150, depois de três
+    /// tentativas de fix que não mudaram nada: v1.0.148/149 investigaram repintura/timing de
+    /// renderização, mas a causa de verdade era aqui, numa checagem de 2026-11-11, de ANTES do
+    /// Teleprompter existir (Sprint Teleprompter é de 2026-11-16) — nunca atualizada depois): este
+    /// método excluía <see cref="ScreenOutputWindow"/> de propósito (senão a checagem nunca deixaria
+    /// abrir NADA, já que toda tela de Deck "conta como" tela da própria Cartucheira), mas ESQUECEU de
+    /// excluir <see cref="TeleprompterOutputWindow"/> do mesmo jeito. Resultado: toda vez que
+    /// <c>TeleprompterViewModel.RefreshWindow</c> rodava com a janela do TP JÁ aberta e JÁ sentada na
+    /// tela certa (ex.: Tela 3), este método enxergava essa MESMA janela do TP como se fosse "uma
+    /// janela de operador ocupando a Tela 3" — e a checagem de segurança concluía, errado, que a Tela
+    /// 3 "é a mesma tela onde a Cartucheira está sendo usada agora", escondendo a própria janela do TP
+    /// dela mesma (ver o aviso "a tela marcada pro Teleprompter não foi aberta..." no log). Na vez
+    /// SEGUINTE que Configurações era salvo, a janela do TP já tinha sido fechada/escondida pela
+    /// chamada anterior — então desta vez a Tela 3 aparecia livre, a checagem passava, e a janela
+    /// voltava a aparecer normal — exatamente o "salvo e some, salvo de novo e volta" relatado. Nada a
+    /// ver com repintura/renderização por software (as teorias da v1.0.148/149): era um alvo errado
+    /// sendo contado duas vezes nesta checagem de segurança.
     /// </summary>
     internal static HashSet<string> GetOperatorScreenDeviceNames()
     {
@@ -2671,7 +2690,7 @@ public sealed class DeckViewModel : ViewModelBase, IDisposable
 
         foreach (Window window in System.Windows.Application.Current.Windows)
         {
-            if (window is ScreenOutputWindow || !window.IsVisible)
+            if (window is ScreenOutputWindow || window is TeleprompterOutputWindow || !window.IsVisible)
             {
                 continue;
             }

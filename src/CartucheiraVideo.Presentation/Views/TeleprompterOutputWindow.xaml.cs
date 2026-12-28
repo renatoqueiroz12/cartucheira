@@ -26,6 +26,12 @@ public partial class TeleprompterOutputWindow : Window
     /// <summary>Onde a "linha de leitura atual" fica fixa na tela, como fração da altura da janela de cima pra baixo — 35% (um pouco acima do centro) é o valor comum em teleprompters comerciais, perto da altura dos olhos de quem está de frente pra câmera logo abaixo da tela.</summary>
     private const double CueLineFraction = 0.35;
 
+    /// <summary>Padding horizontal fixo (esquerda/direita) de <see cref="PromptTextBox"/>/<see cref="HighlightTextBox"/> — nunca muda, só o padding SUPERIOR é dinâmico (ver <see cref="PositionCueLine"/>).</summary>
+    private const double HorizontalTextPadding = 60;
+
+    /// <summary>Padding inferior fixo de <see cref="PromptTextBox"/>/<see cref="HighlightTextBox"/> — mesmo valor de sempre (não mexido por esta correção, que só trata do INÍCIO do texto, ver <see cref="PositionCueLine"/>).</summary>
+    private const double BottomTextPadding = 40;
+
     public TeleprompterOutputWindow(string deviceName)
     {
         InitializeComponent();
@@ -77,6 +83,45 @@ public partial class TeleprompterOutputWindow : Window
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool RedrawWindow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
+
+    private const uint RDW_INVALIDATE = 0x0001;
+    private const uint RDW_ERASE = 0x0004;
+    private const uint RDW_UPDATENOW = 0x0100;
+    private const uint RDW_ALLCHILDREN = 0x0080;
+
+    /// <summary>
+    /// Correção pós-entrega (v1.0.148, 2026-12-27, "se faço uma alteração e salvo e ele some a
+    /// tela ai preciso apertar salvar novamente para voltar a tela [...] o certo é toda vez que
+    /// salvar ele recarregar a tela com a config nova"): depois de salvar Configurações, a tela do
+    /// Teleprompter as vezes fica em branco até o usuário salvar de novo (sem mudar nada) — ou seja,
+    /// simplesmente CHAMAR os mesmos métodos (<see cref="SetMirror"/>/<see cref="SetZoom"/>/
+    /// <see cref="SetFontSize"/>/<see cref="SetHighlightMode"/>) de novo, com os MESMOS valores, já
+    /// resolve. Isso aponta pra um problema de REPINTURA, não de lógica — a janela força
+    /// renderização por SOFTWARE desde a v1.0.146 (<see cref="ForceSoftwareRendering"/>, pra resolver
+    /// o texto sumindo em fontes grandes), e é um comportamento conhecido desse modo no WPF: a
+    /// composição por software, numa janela <c>Topmost</c>/sem foco/sem mensagens de UI chegando
+    /// sozinha, pode deixar de repintar um quadro depois de mudar uma propriedade visual (Clip,
+    /// RenderTransform, Padding, Background...) até QUALQUER OUTRO evento de repintura acontecer —
+    /// daí salvar de novo (que muda as MESMAS propriedades pro MESMO valor) "desempacar" sem querer.
+    /// Investigação honesta: não achei fonte documentada confirmando o mecanismo exato — mas em vez
+    /// de depender do usuário salvar duas vezes por acidente, este método força o MESMO tipo de
+    /// repintura, direto pelo Win32 (<c>RedrawWindow</c> com <c>RDW_INVALIDATE | RDW_UPDATENOW</c>,
+    /// a chamada padrão pra forçar uma janela a repintar imediatamente, nível abaixo do WPF, que não
+    /// depende de nenhuma suposição sobre o motivo exato da composição por software ter pulado um
+    /// quadro) — chamado pelo <c>TeleprompterViewModel.RefreshWindow</c> toda vez que Configurações é
+    /// salvo, depois de todos os Set* (ver lá), exatamente como o usuário descreveu que já "resolve
+    /// na unha" ao salvar de novo.
+    /// </summary>
+    public void ForceRepaint()
+    {
+        if (PresentationSource.FromVisual(this) is HwndSource hwndSource)
+        {
+            RedrawWindow(hwndSource.Handle, IntPtr.Zero, IntPtr.Zero, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+        }
+    }
 
     /// <summary>
     /// Sprint Teleprompter-NDI (2026-11-17): posiciona a janela fora dos limites de QUALQUER monitor
@@ -464,7 +509,24 @@ public partial class TeleprompterOutputWindow : Window
 
     private void PositionCueLine()
     {
-        CueLine.Margin = new Thickness(0, ActualHeight * CueLineFraction, 0, 0);
+        var bandTop = ActualHeight * CueLineFraction;
+        CueLine.Margin = new Thickness(0, bandTop, 0, 0);
+
+        // Correção pós-entrega (v1.0.148, 2026-12-27, pedido do usuário "a ideia é a tarja sempre
+        // estar na frase que vai ser lida, então o texto tem que começar onde ela está e não no
+        // topo"): antes, o padding superior das duas caixas de texto era um valor fixo pequeno (40px,
+        // igual ao padding inferior) — a primeira linha do texto aparecia bem no topo da tela, longe
+        // da tarja/linha de referência (fixa em CueLineFraction = 35% da altura). Pra tarja e texto
+        // combinarem desde o primeiro instante (sem o apresentador precisar rolar manualmente até lá),
+        // o padding superior passa a ser EXATAMENTE bandTop — a mesma posição vertical da tarja/linha
+        // de referência — assim, ao voltar pro início (ScrollToHome, ver SetText/ScrollToStart), a
+        // primeira linha do texto já nasce bem onde a tarja está, não no topo. Padding
+        // horizontal/inferior continuam os mesmos de sempre (HorizontalTextPadding/BottomTextPadding)
+        // — só o início do texto mudou, não o fim. Aplicado às DUAS caixas (Prompt/Highlight) pra
+        // continuarem perfeitamente sobrepostas (mesmo cuidado de sempre, ver SetText/SetFontSize).
+        var padding = new Thickness(HorizontalTextPadding, bandTop, HorizontalTextPadding, BottomTextPadding);
+        PromptTextBox.Padding = padding;
+        HighlightTextBox.Padding = padding;
 
         // Correção pós-entrega (v1.0.142, 2026-12-26): mesmos dois gatilhos que já reposicionavam
         // CueLine (SizeChanged/Loaded, ver construtor) também precisam recalcular a faixa de destaque

@@ -730,6 +730,12 @@ public sealed class TeleprompterViewModel : IDisposable
         // TeleprompterOutputWindow.SetHighlightMode. Chamado DEPOIS de SetFontSize de propósito: a
         // faixa de destaque recalculada por SetHighlightMode depende do tamanho de fonte já aplicado.
         _window.SetHighlightMode(settings.HighlightCurrentLine);
+
+        // Correção pós-entrega (v1.0.148, 2026-12-27): ver comentário completo em
+        // TeleprompterOutputWindow.ForceRepaint — força a tela a repintar de verdade toda vez que
+        // Configurações é salvo, resolvendo o "preciso salvar de novo pra tela voltar a aparecer".
+        // Chamado por ÚLTIMO, depois de todos os Set* acima já terem sido aplicados.
+        _window.ForceRepaint();
     }
 
     /// <summary>

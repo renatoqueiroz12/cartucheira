@@ -692,11 +692,33 @@ public sealed class TeleprompterViewModel : IDisposable
 
         var wantedDeviceIdentity = targetScreen is not null ? MonitorResolver.GetStableId(targetScreen) : OffScreenDeviceMarker;
 
+        // Correção pós-entrega (v1.0.150, 2026-12-27, diagnóstico — "ficou igual, mudou nada" nas
+        // duas tentativas anteriores, v1.0.148 e v1.0.149, pro "preciso salvar duas vezes" E pra
+        // tarja): em vez de arriscar mais uma correção às cegas sem conseguir testar numa tela de
+        // verdade, esta versão só ACRESCENTA logs (aparecem no painel Logs do programa, mesmo painel
+        // já usado na investigação do sumiço de fonte grande) pra descobrir o que está acontecendo de
+        // verdade. Primeira hipótese testável: será que SALVAR Configurações está, por engano,
+        // FECHANDO E CRIANDO UMA JANELA NOVA toda vez (em vez de só atualizar a mesma), o que
+        // explicaria tanto a tela ficar em branco um instante (janela nova sempre começa "fria")
+        // quanto nenhuma das correções de repintura/reaplicação ter feito diferença (elas mexem na
+        // janela ATUAL, mas se uma janela SEMPRE NOVA é criada em seguida, não importa).
+        _onStatus(_window is null
+            ? $"Teleprompter [diagnóstico]: criando janela nova (nenhuma existia) — DeviceId alvo = \"{wantedDeviceIdentity}\"."
+            : _window.DeviceName != wantedDeviceIdentity
+                ? $"Teleprompter [diagnóstico]: RECRIANDO a janela — DeviceId da janela atual = \"{_window.DeviceName}\", DeviceId alvo = \"{wantedDeviceIdentity}\" (diferentes)."
+                : $"Teleprompter [diagnóstico]: reaproveitando a mesma janela — DeviceId = \"{wantedDeviceIdentity}\" (igual em ambos).");
+
         if (_window is null || _window.DeviceName != wantedDeviceIdentity)
         {
             _window?.Close();
             _window = new TeleprompterOutputWindow(wantedDeviceIdentity);
             _window.Closed += (_, _) => _window = null;
+
+            // Correção pós-entrega (v1.0.150, 2026-12-27, diagnóstico): encaminha os logs internos da
+            // janela (ver TeleprompterOutputWindow.Diagnostics/PositionCueLine) pro mesmo painel Logs
+            // do programa — sem isso o usuário não teria como ver esses números.
+            _window.Diagnostics += message => _onStatus($"Teleprompter [diagnóstico]: {message}");
+
             _window.SetText(_currentScriptText);
             _window.Show();
 
@@ -715,7 +737,7 @@ public sealed class TeleprompterViewModel : IDisposable
             StartScrollSyncTimer();
         }
 
-        ApplyWindowVisualSettings(settings);
+        ApplyWindowVisualSettings(settings, "1/2 síncrona");
 
         // Correção pós-entrega (v1.0.149, 2026-12-27, "ficou igual, tem que salvar duas vezes"): o
         // fix da v1.0.148 (ForceRepaint via RedrawWindow, nível Win32) NÃO resolveu: usuário testou e
@@ -739,7 +761,11 @@ public sealed class TeleprompterViewModel : IDisposable
         {
             if (ReferenceEquals(_window, windowForRetry))
             {
-                ApplyWindowVisualSettings(settings);
+                ApplyWindowVisualSettings(settings, "2/2 reagendada (Dispatcher)");
+            }
+            else
+            {
+                _onStatus("Teleprompter [diagnóstico]: passagem 2/2 cancelada — a janela mudou entre a 1ª e a 2ª passagem.");
             }
         }));
     }
@@ -750,12 +776,28 @@ public sealed class TeleprompterViewModel : IDisposable
     /// síncrona, outra reagendada pro Dispatcher) pra contornar o "preciso salvar de novo" (ver
     /// comentário completo em <see cref="RefreshWindow"/>).
     /// </summary>
-    private void ApplyWindowVisualSettings(TeleprompterSettingsSnapshot settings)
+    /// <param name="passLabel">
+    /// Correção pós-entrega (v1.0.150, 2026-12-27, diagnóstico — "ficou igual, mudou nada"): tanto o
+    /// fix da v1.0.148 (ForceRepaint) quanto o da v1.0.149 (reaplicação automática) não mudaram nada
+    /// no que o usuário via. Duas tentativas seguidas sem efeito nenhum sugerem que a hipótese de
+    /// "precisa de uma segunda passagem de renderização" pode estar simplesmente ERRADA — mais uma correção às
+    /// cegas sem conseguir testar numa tela de verdade arrisca continuar girando em círculo. Em vez
+    /// disso, esta versão só ACRESCENTA um log (painel Logs do programa) com os valores de verdade
+    /// aplicados em cada passagem (qual <paramref name="passLabel"/>, FontSize, Zoom, Mirror,
+    /// Highlight) — se as DUAS passagens realmente rodarem com os MESMOS valores da Configuração atual
+    /// e mesmo assim a tela continuar em branco, isso descarta de vez a teoria de "falta reaplicar",
+    /// e aponta pra outra causa (ver também o log de criar/reaproveitar janela em
+    /// <see cref="RefreshWindow"/>).
+    /// </param>
+    private void ApplyWindowVisualSettings(TeleprompterSettingsSnapshot settings, string passLabel)
     {
         if (_window is null)
         {
+            _onStatus($"Teleprompter [diagnóstico]: passagem {passLabel} abortada — _window é nulo.");
             return;
         }
+
+        _onStatus($"Teleprompter [diagnóstico]: passagem {passLabel} — FontSize={settings.FontSizePt} Zoom={settings.ZoomPercent}% Mirror={settings.MirrorMode} Highlight={settings.HighlightCurrentLine}.");
 
         _window.SetMirror(settings.MirrorMode);
 

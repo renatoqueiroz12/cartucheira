@@ -545,10 +545,25 @@ public partial class TeleprompterOutputWindow : Window
         }));
     }
 
+    /// <summary>
+    /// Correção pós-entrega (v1.0.150, 2026-12-27, diagnóstico): as duas tentativas de correção da
+    /// tarja (v1.0.148, v1.0.149) não mudaram NADA que o usuário conseguisse ver ("ficou igual, mudou
+    /// nada") — em vez de arriscar mais um ajuste no cálculo sem conseguir testar numa tela de
+    /// verdade, esta versão só avisa (via este evento, encaminhado pro painel Logs pelo
+    /// <see cref="ViewModels.TeleprompterViewModel"/>) os números DE VERDADE usados em
+    /// <see cref="PositionCueLine"/> toda vez que ela roda — <c>ActualHeight</c> da janela, o
+    /// <c>bandTop</c> calculado a partir dela, e o padding superior resultante. Com esses números
+    /// reais (em vez de adivinhar olhando print de tela) dá pra confirmar se o cálculo está certo ou
+    /// errado, e em que momento (janela nova vs. reajuste automático) ele muda.
+    /// </summary>
+    public event Action<string>? Diagnostics;
+
     private void PositionCueLine()
     {
         var bandTop = ActualHeight * CueLineFraction;
         CueLine.Margin = new Thickness(0, bandTop, 0, 0);
+
+        Diagnostics?.Invoke($"PositionCueLine — ActualHeight={ActualHeight:0.#} CueLineFraction={CueLineFraction} bandTop={bandTop:0.#} (padding superior do texto vai ser este valor).");
 
         // Correção pós-entrega (v1.0.148, 2026-12-27, pedido do usuário "a ideia é a tarja sempre
         // estar na frase que vai ser lida, então o texto tem que começar onde ela está e não no

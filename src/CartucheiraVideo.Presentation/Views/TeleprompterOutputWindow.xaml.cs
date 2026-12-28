@@ -4,6 +4,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 namespace CartucheiraVideo.Presentation.Views;
 
@@ -51,6 +52,7 @@ public partial class TeleprompterOutputWindow : Window
         var hwnd = new WindowInteropHelper(this).EnsureHandle();
         ForceSoftwareRendering();
         SetWindowPos(hwnd, IntPtr.Zero, screen.Bounds.X, screen.Bounds.Y, screen.Bounds.Width, screen.Bounds.Height, SWP_NOZORDER | SWP_NOACTIVATE);
+        ScheduleCueLineResettle();
     }
 
     /// <summary>
@@ -146,6 +148,7 @@ public partial class TeleprompterOutputWindow : Window
         var hwnd = new WindowInteropHelper(this).EnsureHandle();
         ForceSoftwareRendering();
         SetWindowPos(hwnd, IntPtr.Zero, x, y, BackgroundArtRenderer.FrameWidth, BackgroundArtRenderer.FrameHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+        ScheduleCueLineResettle();
     }
 
     /// <summary>Troca o texto exibido (nova Lauda carregada no Deck fonte) e volta a rolagem pro início — chamado pelo <see cref="ViewModels.TeleprompterViewModel"/> toda vez que o texto muda.</summary>
@@ -505,6 +508,41 @@ public partial class TeleprompterOutputWindow : Window
         var overflow = Math.Max(0, PromptTextBox.ExtentHeight - PromptTextBox.ViewportHeight);
         PromptTextBox.ScrollToVerticalOffset(Math.Clamp(fraction, 0, 1) * overflow);
         SyncHighlightScroll();
+    }
+
+    /// <summary>
+    /// Correção pós-entrega (v1.0.149, 2026-12-27, "sobre a tarja ficou pior, o texto ta embaixo" —
+    /// depois da v1.0.148 ter feito o padding superior do texto acompanhar a tarja): <see cref="SizeChanged"/>
+    /// já dispara <see cref="PositionCueLine"/> de novo depois de <see cref="PositionOnScreen"/>/
+    /// <see cref="PositionOffScreen"/> mudarem o tamanho real da janela via <see cref="SetWindowPos"/> —
+    /// mas, igual ao mesmo tipo de atraso de repintura investigado em <see cref="ForceRepaint"/>
+    /// (renderização por software, ver <see cref="ForceSoftwareRendering"/>, parece precisar de mais
+    /// de uma passagem pra assentar de verdade), é possível que o PRIMEIRO cálculo de
+    /// <c>ActualHeight</c> (logo depois do <c>Show()</c>, antes da janela ainda estar no tamanho FINAL
+    /// do monitor de destino) fique "grudado" visualmente, calculando um <c>bandTop</c> errado (de um
+    /// tamanho de janela transitório, não o tamanho final 1920x1080 ou o que for) — o que bateria
+    /// exatamente com o texto aparecendo numa posição muito mais baixa do que os 35% esperados.
+    /// Reagenda <see cref="PositionCueLine"/> pro Dispatcher (prioridade Background, roda depois que o
+    /// layout/resize desta chamada já foi processado) — mesmo princípio do "segundo Salvar automático"
+    /// de <see cref="ViewModels.TeleprompterViewModel.RefreshWindow"/>, aplicado aqui no momento em que
+    /// a janela é (re)posicionada, pra garantir que o padding do texto seja calculado com o
+    /// <c>ActualHeight</c> DE VERDADE, já assentado. Investigação honesta: mais uma tentativa baseada
+    /// no mesmo padrão já observado (precisa de uma segunda passagem), não uma causa confirmada.
+    /// </summary>
+    private void ScheduleCueLineResettle()
+    {
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            PositionCueLine();
+
+            // Rehoma a rolagem pro início depois de recalcular o padding acima — só é seguro aqui
+            // porque ScheduleCueLineResettle só é chamado por PositionOnScreen/PositionOffScreen
+            // (janela sendo criada ou trocando de monitor), nunca no meio de uma leitura ao vivo.
+            // Evita que uma rolagem antiga (de um padding diferente, calculado antes deste reajuste)
+            // fique mostrando uma posição que não bate mais com o novo padding.
+            PromptTextBox.ScrollToHome();
+            HighlightTextBox.ScrollToHome();
+        }));
     }
 
     private void PositionCueLine()

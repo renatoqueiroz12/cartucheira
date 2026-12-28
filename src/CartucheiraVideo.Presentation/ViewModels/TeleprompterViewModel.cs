@@ -715,6 +715,48 @@ public sealed class TeleprompterViewModel : IDisposable
             StartScrollSyncTimer();
         }
 
+        ApplyWindowVisualSettings(settings);
+
+        // Correção pós-entrega (v1.0.149, 2026-12-27, "ficou igual, tem que salvar duas vezes"): o
+        // fix da v1.0.148 (ForceRepaint via RedrawWindow, nível Win32) NÃO resolveu: usuário testou e
+        // confirmou que continua precisando salvar de novo. Pista importante, já percebida pelo
+        // próprio usuário antes: "salvar de novo" já resolvia sozinho — ou seja, o que falta não é
+        // "pedir ao Windows pra repintar a janela" (isso o RedrawWindow já fazia), é literalmente
+        // chamar os MESMOS Set* de novo. A diferença entre isso funcionar numa segunda chamada e não
+        // funcionar na primeira é que a segunda chamada (um segundo clique em Salvar) acontece num
+        // ciclo SEPARADO do Dispatcher, depois que a primeira passagem de renderização (por software,
+        // forçada desde a v1.0.146) já teve chance de rodar — ou seja, cada vez que o estado muda, o
+        // WPF parece precisar de duas passagens de renderização pra aplicar de verdade em modo
+        // SoftwareOnly, não só uma. Em vez de depender de um segundo clique acidental do usuário, agora
+        // a MESMA aplicação de configurações é reagendada automaticamente pro Dispatcher (prioridade
+        // Background — roda só depois que a passagem atual de layout/renderização já foi processada,
+        // simulando exatamente um "segundo Salvar" automático, sem o usuário precisar perceber/fazer
+        // nada). Investigação honesta: não achei fonte documentada confirmando esse comportamento
+        // exato do WPF em SoftwareOnly — mas é a forma mais fiel de reproduzir automaticamente o que o
+        // próprio usuário descobriu, na prática, que resolve.
+        var windowForRetry = _window;
+        windowForRetry.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            if (ReferenceEquals(_window, windowForRetry))
+            {
+                ApplyWindowVisualSettings(settings);
+            }
+        }));
+    }
+
+    /// <summary>
+    /// Aplica mirror/zoom/fonte/realce (ver <see cref="RefreshWindow"/>) e força a repintura — extraído
+    /// num método próprio porque a v1.0.149 precisa chamar esta MESMA sequência duas vezes (uma
+    /// síncrona, outra reagendada pro Dispatcher) pra contornar o "preciso salvar de novo" (ver
+    /// comentário completo em <see cref="RefreshWindow"/>).
+    /// </summary>
+    private void ApplyWindowVisualSettings(TeleprompterSettingsSnapshot settings)
+    {
+        if (_window is null)
+        {
+            return;
+        }
+
         _window.SetMirror(settings.MirrorMode);
 
         // Correção pós-entrega (v1.0.147, 2026-12-26): "Ampliação (%)" — ver comentário completo em
@@ -733,8 +775,8 @@ public sealed class TeleprompterViewModel : IDisposable
 
         // Correção pós-entrega (v1.0.148, 2026-12-27): ver comentário completo em
         // TeleprompterOutputWindow.ForceRepaint — força a tela a repintar de verdade toda vez que
-        // Configurações é salvo, resolvendo o "preciso salvar de novo pra tela voltar a aparecer".
-        // Chamado por ÚLTIMO, depois de todos os Set* acima já terem sido aplicados.
+        // Configurações é salvo. Chamado por ÚLTIMO, depois de todos os Set* acima já terem sido
+        // aplicados.
         _window.ForceRepaint();
     }
 

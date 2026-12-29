@@ -309,7 +309,15 @@ public partial class TeleprompterOutputWindow : Window
         HighlightTextBox.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
         CueLine.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
 
-        RecomputeHighlightClip();
+        // Correção pós-entrega (v1.0.158, 2026-12-29, pedido do usuário "o tp ta cortado a imagem" —
+        // confirmado por vídeo real da tela física, com manual desligado, Realce já desligado e fonte
+        // reduzida de 129 pra 100, sem mudar nada): chama PositionCueLine (que já chama
+        // RecomputeHighlightClip no final, então nada deixa de rodar) em vez da chamada direta que
+        // havia aqui antes — o padding superior do texto, calculado em PositionCueLine, virou
+        // CONDICIONAL ao modo (ver comentário completo lá); sem recalculá-lo aqui, ligar/desligar
+        // Realce pela Configuração só atualizaria esse padding na próxima vez que a janela fosse
+        // redimensionada, nunca na hora.
+        PositionCueLine();
     }
 
     /// <summary>
@@ -708,11 +716,26 @@ public partial class TeleprompterOutputWindow : Window
         // combinarem desde o primeiro instante (sem o apresentador precisar rolar manualmente até lá),
         // o padding superior passa a ser EXATAMENTE bandTop — a mesma posição vertical da tarja/linha
         // de referência — assim, ao voltar pro início (ScrollToHome, ver SetText/ScrollToStart), a
-        // primeira linha do texto já nasce bem onde a tarja está, não no topo. Padding
-        // horizontal/inferior continuam os mesmos de sempre (HorizontalTextPadding/BottomTextPadding)
-        // — só o início do texto mudou, não o fim. Aplicado às DUAS caixas (Prompt/Highlight) pra
-        // continuarem perfeitamente sobrepostas (mesmo cuidado de sempre, ver SetText/SetFontSize).
-        var padding = new Thickness(HorizontalTextPadding, bandTop, HorizontalTextPadding, BottomTextPadding);
+        // primeira linha do texto já nasce bem onde a tarja está, não no topo.
+        //
+        // BUG encontrado e corrigido na v1.0.158 (2026-12-29, pedido do usuário "o tp ta cortado a
+        // imagem [...] restabeleça o padrão do texto na tela inteira", com vídeo real da tela física):
+        // esse padding de bandTop (35% da altura, ~378px numa tela de 1080) era aplicado SEMPRE, sem
+        // checar _highlightMode — inclusive no modo CLÁSSICO (padrão, Realce desligado), onde não
+        // existe tarja nenhuma pra alinhar. Resultado: mesmo no clássico, a tela sempre nascia com um
+        // terço vazio no topo antes do texto aparecer — exatamente o "cortado"/"não preenche a tela
+        // inteira" relatado, e por isso nenhum dos três testes do usuário (desligar manual, desligar
+        // Realce, reduzir a fonte de 129 pra 100) mudou nada: nenhum dos três afeta este padding.
+        // Agora o padding superior só acompanha bandTop quando _highlightMode está ligado (único caso
+        // em que esse alinhamento com a tarja faz sentido); no clássico, volta a ser BottomTextPadding
+        // (mesmo valor do rodapé, 40px) — o comportamento de sempre, de antes da v1.0.148, com o texto
+        // começando perto do topo e usando a tela inteira. CueLine.Margin (a linha de referência fina,
+        // só visível no clássico) continua em bandTop de propósito — ela é só uma marca fixa de
+        // referência pro apresentador, nunca precisou nascer junto com a primeira linha do texto; só a
+        // TARJA (HighlightTextBox) precisa disso, porque é ela (não uma linha fina) que marca a posição
+        // de leitura quando o Realce está ligado.
+        var topPadding = _highlightMode ? bandTop : BottomTextPadding;
+        var padding = new Thickness(HorizontalTextPadding, topPadding, HorizontalTextPadding, BottomTextPadding);
         PromptTextBox.Padding = padding;
         HighlightTextBox.Padding = padding;
 

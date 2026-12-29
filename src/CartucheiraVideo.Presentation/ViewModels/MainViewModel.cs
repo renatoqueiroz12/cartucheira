@@ -527,7 +527,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// arquitetura/versao-atual.md (doc do projeto) pro numero mais recente entregue, fonte de
     /// verdade entre sessoes.
     /// </summary>
-    public string VersionLabel => "v1.0.152";
+    public string VersionLabel => "v1.0.153";
 
     public DeckViewModel DeckA { get; }
 
@@ -1348,10 +1348,33 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// </summary>
     private void ReapplyPlaylistDashboardSettings()
     {
+        var desiredPort = _persistedSettings.Playlist.LiveRemotePort;
+
+        // Correção pós-entrega (v1.0.153, 2026-12-29, pedido do usuário "eu preciso controlar o tp
+        // manual e pela pag nao ta rolando, verifica o cod"): a reserva de URL (ver comentário
+        // completo em PlaylistDashboardFirewallGuard.ApplyUrlAclReservation) precisa já existir ANTES
+        // de tentar abrir o servidor (_playlistDashboardCoordinator.ApplySettings chama
+        // HttpListener.Start() lá dentro) — sem ela, o Windows recusa o bind com ACCESS_DENIED e o
+        // servidor do controle remoto (Teleprompter/GC) nunca chega a existir, derrubando TODA a
+        // dashboard remota (manual, rolagem, texto), não só um botão isolado. Mesmo princípio de
+        // cache da regra de Firewall abaixo: só pede UAC de novo se a porta mudou desde a última vez
+        // que funcionou, nunca a cada abertura do programa.
+        if (_persistedSettings.PlaylistDashboardUrlAclAppliedForPort != desiredPort)
+        {
+            var (ok, error) = PlaylistDashboardFirewallGuard.ApplyUrlAclReservation(desiredPort);
+            if (ok)
+            {
+                _persistedSettings.PlaylistDashboardUrlAclAppliedForPort = desiredPort;
+                _settingsStore.Save(_persistedSettings);
+            }
+            else
+            {
+                StatusMessage = $"Não foi possível reservar a porta do controle remoto ao vivo no Windows (URL ACL): {error}";
+            }
+        }
+
         _playlistDashboardCoordinator.ApplySettings(_persistedSettings.Playlist);
         ExportSystemHostSettings();
-
-        var desiredPort = _persistedSettings.Playlist.LiveRemotePort;
 
         if (_persistedSettings.PlaylistDashboardFirewallAppliedForPort == desiredPort
             && _persistedSettings.PlaylistDashboardFirewallAppliedRuleSchemaVersion == PlaylistDashboardFirewallGuard.RuleSchemaVersion)
@@ -1359,8 +1382,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        var (ok, error) = PlaylistDashboardFirewallGuard.ApplyAllowRule(desiredPort, PlaylistDashboardFirewallGuard.LiveRemoteInboundAllowRuleName);
-        if (ok)
+        var (firewallOk, firewallError) = PlaylistDashboardFirewallGuard.ApplyAllowRule(desiredPort, PlaylistDashboardFirewallGuard.LiveRemoteInboundAllowRuleName);
+        if (firewallOk)
         {
             _persistedSettings.PlaylistDashboardFirewallAppliedForPort = desiredPort;
             _persistedSettings.PlaylistDashboardFirewallAppliedRuleSchemaVersion = PlaylistDashboardFirewallGuard.RuleSchemaVersion;
@@ -1368,7 +1391,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         }
         else
         {
-            StatusMessage = $"Não foi possível liberar a porta do controle remoto ao vivo no Firewall: {error}";
+            StatusMessage = $"Não foi possível liberar a porta do controle remoto ao vivo no Firewall: {firewallError}";
         }
     }
 

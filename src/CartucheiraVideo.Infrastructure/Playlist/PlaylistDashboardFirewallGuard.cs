@@ -24,6 +24,18 @@ namespace CartucheiraVideo.Infrastructure.Playlist;
 /// usar <c>Verb=runas</c> (não existe janela de UAC pra aparecer numa sessão sem desktop) e também
 /// não PRECISA dele, já que LocalSystem já tem o direito de mexer no Firewall — por isso o SystemHost
 /// chama com <c>requiresElevation: false</c>, rodando o <c>netsh</c> direto, sem elevação.
+///
+/// Correção pós-entrega (v1.0.153, 2026-12-29, pedido do usuário "eu preciso controlar o tp manual e
+/// pela pag nao ta rolando, verifica o cod"): além da regra de Firewall acima, a porta do controle
+/// remoto ao vivo (Teleprompter/GC) também precisa de uma RESERVA DE URL do Windows
+/// (<see cref="ApplyUrlAclReservation"/>, <c>netsh http add urlacl</c>) pra conseguir ABRIR/escutar
+/// num prefixo "+:porta" (qualquer interface de rede, não só localhost) rodando como usuário comum —
+/// uma permissão TOTALMENTE INDEPENDENTE da regra de Firewall (Firewall decide quem de FORA alcança a
+/// porta; URL ACL decide se o PRÓPRIO processo pode abri-la). Essa reserva nunca tinha um mecanismo
+/// de autoaplicação — faltando ela, <c>HttpListener.Start()</c> falha com ACCESS_DENIADO
+/// (<c>PlaylistDashboardHost.DescribeListenerError</c>, ErrorCode 5) toda vez que a Cartucheira abre,
+/// e o servidor inteiro do controle remoto nunca chega a existir — por isso NENHUMA ação da dashboard
+/// remota funcionava (manual, rolagem, texto), não só um botão isolado.
 /// </summary>
 public static class PlaylistDashboardFirewallGuard
 {
@@ -113,6 +125,70 @@ public static class PlaylistDashboardFirewallGuard
             if (process.ExitCode != 0)
             {
                 return (false, $"o Windows recusou aplicar a regra de Firewall (código {process.ExitCode}).");
+            }
+
+            return (true, null);
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            return (false, "a permissão de Administrador foi cancelada na janela do Windows.");
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Correção pós-entrega (v1.0.153, 2026-12-29, pedido do usuário "eu preciso controlar o tp
+    /// manual e pela pag nao ta rolando, verifica o cod" — ver comentário completo de classe sobre a
+    /// causa raiz real): reserva a URL ACL do Windows pra <paramref name="port"/>
+    /// (<c>netsh http add urlacl url=http://+:porta/ user=Everyone</c>) — sem ela, o processo da
+    /// Cartucheira (usuário comum, não Administrador) nunca consegue abrir um prefixo "+:porta" no
+    /// <c>HttpListener</c>, e o servidor do controle remoto ao vivo (Teleprompter/GC) nunca chega a
+    /// existir, por mais que a regra de Firewall (<see cref="ApplyAllowRule"/>) já tenha sido
+    /// aplicada — são duas permissões diferentes do Windows, cada uma com seu próprio mecanismo de
+    /// autoaplicação agora.
+    ///
+    /// Sempre roda elevado (<c>Verb=runas</c>, mesmo padrão de <see cref="ApplyAllowRule"/>) — esta
+    /// reserva só existe pro processo interativo da Cartucheira (usuário comum); diferente da regra de
+    /// Firewall, não existe um equivalente "SystemHost/LocalSystem" aqui porque o controle remoto ao
+    /// vivo só roda dentro do processo da própria Cartucheira, nunca do Serviço do Windows. Primeiro
+    /// remove qualquer reserva antiga da MESMA porta (<c>netsh http delete urlacl</c>, erro ignorado —
+    /// mesmo padrão de "limpa antes de criar" de <see cref="ApplyAllowRule"/>) antes de criar a nova,
+    /// pra nunca falhar com "já existe" numa reaplicação (ex.: reinstalação, porta trocada e trocada
+    /// de volta). <c>user=Everyone</c> (em vez de montar "DOMINIO\usuario" do usuário atual) — mais
+    /// simples e robusto (não depende de nenhuma montagem de string de domínio/usuário, nem de
+    /// detectar o usuário certo numa máquina com múltiplas contas), e o único efeito prático é
+    /// permitir ABRIR essa porta específica NESTA máquina — quem pode ALCANÇAR a porta de fora
+    /// continua decidido só pela regra de Firewall, nunca por esta reserva.
+    /// </summary>
+    public static (bool Ok, string? Error) ApplyUrlAclReservation(int port)
+    {
+        try
+        {
+            var command = $"netsh http delete urlacl url=http://+:{port}/ >nul 2>&1 & netsh http add urlacl url=http://+:{port}/ user=Everyone";
+
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = $"/c \"{command}\"",
+                UseShellExecute = true,
+                Verb = "runas",
+                WindowStyle = ProcessWindowStyle.Hidden,
+            };
+
+            using var process = Process.Start(startInfo);
+            if (process is null)
+            {
+                return (false, "não consegui iniciar o processo do Windows pra reservar a URL da porta.");
+            }
+
+            process.WaitForExit();
+
+            if (process.ExitCode != 0)
+            {
+                return (false, $"o Windows recusou reservar a URL da porta (código {process.ExitCode}).");
             }
 
             return (true, null);

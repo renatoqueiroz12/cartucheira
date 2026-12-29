@@ -153,6 +153,22 @@ public sealed class AppSettingsSnapshot
     /// <summary>Porta pra qual <see cref="PlaylistDashboardFirewallAppliedRuleSchemaVersion"/> foi gravado — junto com ele, decide se a regra precisa ser reaplicada (porta mudou desde a última vez que funcionou). Sprint Separação-Sistema-Player (2026-12-07): agora é sempre <see cref="PlaylistSettingsSnapshot.LiveRemotePort"/> (ou nulo, Cartucheira sem o controle remoto ao vivo nenhum pra liberar — nunca acontece hoje, já que esse módulo não depende de pasta raiz nenhuma configurada, só existe por existir o processo).</summary>
     public int? PlaylistDashboardFirewallAppliedForPort { get; set; }
 
+    /// <summary>
+    /// Correção pós-entrega (v1.0.153, 2026-12-29, pedido do usuário "eu preciso controlar o tp
+    /// manual e pela pag nao ta rolando"): porta pra qual a RESERVA DE URL do Windows
+    /// (<c>netsh http add urlacl</c>, ver
+    /// <c>CartucheiraVideo.Infrastructure.Playlist.PlaylistDashboardFirewallGuard.ApplyUrlAclReservation</c>)
+    /// já foi aplicada com sucesso — mesmo princípio de <see cref="PlaylistDashboardFirewallAppliedForPort"/>
+    /// (evita pedir UAC de novo à toa a cada abertura do programa), só que pra uma permissão
+    /// DIFERENTE e até então nunca aplicada automaticamente: Firewall decide quem de FORA pode
+    /// alcançar a porta, URL ACL decide se o PRÓPRIO processo (rodando como usuário comum, não
+    /// Administrador) tem permissão de ABRIR/escutar nela. Sem essa reserva, <c>HttpListener.Start()</c>
+    /// falha com ACCESS_DENIED toda vez que a Cartucheira abre — e TODO o controle remoto ao vivo
+    /// (Teleprompter/GC: manual, rolagem, texto) fica inacessível, nunca só um botão isolado. Nulo
+    /// até a primeira aplicação bem-sucedida.
+    /// </summary>
+    public int? PlaylistDashboardUrlAclAppliedForPort { get; set; }
+
     /// <summary>Configuração do módulo Teleprompter (tela de saída, espelhamento, microfone, Deck fonte) — Sprint Teleprompter (2026-11-16). Ver <see cref="TeleprompterSettingsSnapshot"/>.</summary>
     public TeleprompterSettingsSnapshot Teleprompter { get; set; } = new();
 

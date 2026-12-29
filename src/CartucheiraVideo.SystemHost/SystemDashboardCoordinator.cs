@@ -19,6 +19,16 @@ namespace CartucheiraVideo.SystemHost;
 ///    (essas instâncias vivas só existem dentro do processo da Cartucheira, ver comentário de
 ///    <c>Presentation.PlaylistDashboardCoordinator</c>, que ficou só com essas duas depois desta
 ///    sprint). Nenhuma rota de Teleprompter/GC existe aqui.
+///
+///    Correção pós-entrega (v1.0.155, 2026-12-29, pedido do usuário "não está funcionando o controle
+///    pelo dashboard"): esta ausência deliberada confundiu o usuário na prática — as duas dashboards
+///    (esta e a de <c>Presentation.PlaylistDashboardCoordinator</c>) servem o MESMO HTML/JS, só em
+///    portas diferentes, então acessar a tela de Teleprompter/GC NESTA porta (Programação) parece
+///    normal até clicar em algo, quando vira um 404/405 "Método não permitido" sem contexto nenhum.
+///    Corrigido do lado do CLIENTE (<c>wwwroot/app.js</c>, <c>describeApiError</c>) em vez de aqui —
+///    detecta esse 404/405 especificamente pra <c>/api/teleprompter/*</c>/<c>/api/gc/*</c> e explica
+///    que o controle remoto ao vivo fica noutra porta, em vez de registrar rotas-espelho aqui (duas
+///    tabelas de rotas pra manter sincronizadas seria pior do que uma mensagem de erro melhor).
 /// 2. Onde a Cartucheira lia Configurações direto de <c>MainViewModel</c>/<c>AppSettingsSnapshot</c>
 ///    (callbacks <c>Func</c> pros ViewModels vivos), este coordinator lê sempre de
 ///    <paramref name="getSettings"/> — que o <c>SystemHostWorker</c> liga a

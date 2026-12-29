@@ -249,13 +249,36 @@ function handleUnauthorized() {
   throw new Error("sessão expirada — faça login de novo.");
 }
 
+/// Correção pós-entrega (v1.0.155, 2026-12-29, pedido do usuário "não está funcionando o controle
+/// pelo dashboard [...] parece que você não fez o que eu pedi"): achada a causa real desta vez —
+/// Teleprompter/GC remoto (/api/teleprompter/*, /api/gc/*) só existe no servidor que roda DENTRO da
+/// própria Cartucheira aberta (a porta do "controle remoto ao vivo", 7078 por padrão). A dashboard de
+/// Programação (Programas/Playlist/Usuários/Vinhetas/Trilhas — /api/playlist/*, /api/users, etc.,
+/// porta 7077 por padrão) é um SERVIDOR SEPARADO (Serviço do Windows `CartucheiraVideo.SystemHost`,
+/// roda mesmo com a Cartucheira fechada) que NUNCA teve essas rotas, de propósito — ver
+/// `PlaylistDashboardCoordinator` (Presentation) vs. `SystemDashboardCoordinator` (SystemHost). As
+/// DUAS telas são servidas pelo MESMO HTML/JS (este arquivo) em portas diferentes — fácil de ficar na
+/// porta errada sem perceber, já que a página parece idêntica. Antes disso, acessar Teleprompter/GC
+/// na porta errada (7077) só dava um 404/405 "Método não permitido" sem contexto nenhum — virava
+/// "o controle não funciona" quando na verdade é só a porta errada. Esta função troca esse erro por
+/// uma explicação de verdade, apontando pra porta certa.
+function describeApiError(path, status, fallback) {
+  const isTeleprompterOrGc = path.startsWith("/api/teleprompter") || path.startsWith("/api/gc");
+  if ((status === 404 || status === 405) && isTeleprompterOrGc) {
+    const currentPort = window.location.port || "80";
+    return `O controle do Teleprompter/GC só funciona na porta do "controle remoto ao vivo" da própria Cartucheira (normalmente 7078) — esta aqui (${currentPort}) é a porta da dashboard de Programação (Playlist/Usuários/Vinhetas/Trilhas), um servidor diferente que nunca teve essas rotas. Troque a porta na barra de endereço do navegador (ex.: ${window.location.protocol}//${window.location.hostname}:7078/) e tente de novo.`;
+  }
+
+  return fallback;
+}
+
 async function apiGet(path) {
   const response = await fetch(path);
   if (response.status === 401) {
     return handleUnauthorized();
   }
   if (!response.ok) {
-    throw new Error(`Falha ao carregar (${response.status}).`);
+    throw new Error(describeApiError(path, response.status, `Falha ao carregar (${response.status}).`));
   }
   return response.json();
 }
@@ -271,7 +294,7 @@ async function apiPost(path, body) {
   }
   if (!response.ok) {
     const text = await response.text();
-    throw new Error(text || `Falha ao salvar (${response.status}).`);
+    throw new Error(describeApiError(path, response.status, text || `Falha ao salvar (${response.status}).`));
   }
   return response.json();
 }
@@ -287,7 +310,7 @@ async function apiPut(path, body) {
   }
   if (!response.ok) {
     const text = await response.text();
-    throw new Error(text || `Falha ao salvar (${response.status}).`);
+    throw new Error(describeApiError(path, response.status, text || `Falha ao salvar (${response.status}).`));
   }
   return response.json();
 }
@@ -301,7 +324,7 @@ async function apiDelete(path) {
   }
   if (!response.ok) {
     const text = await response.text();
-    throw new Error(text || `Falha ao remover (${response.status}).`);
+    throw new Error(describeApiError(path, response.status, text || `Falha ao remover (${response.status}).`));
   }
   return response.json();
 }

@@ -143,7 +143,8 @@ public static class PlaylistDashboardFirewallGuard
     /// Correção pós-entrega (v1.0.153, 2026-12-29, pedido do usuário "eu preciso controlar o tp
     /// manual e pela pag nao ta rolando, verifica o cod" — ver comentário completo de classe sobre a
     /// causa raiz real): reserva a URL ACL do Windows pra <paramref name="port"/>
-    /// (<c>netsh http add urlacl url=http://+:porta/ user=Everyone</c>) — sem ela, o processo da
+    /// (<c>netsh http add urlacl url=http://+:porta/ sddl=D:(A;;GX;;;S-1-1-0)</c>, v1.0.157) — sem
+    /// ela, o processo da
     /// Cartucheira (usuário comum, não Administrador) nunca consegue abrir um prefixo "+:porta" no
     /// <c>HttpListener</c>, e o servidor do controle remoto ao vivo (Teleprompter/GC) nunca chega a
     /// existir, por mais que a regra de Firewall (<see cref="ApplyAllowRule"/>) já tenha sido
@@ -157,34 +158,50 @@ public static class PlaylistDashboardFirewallGuard
     /// remove qualquer reserva antiga da MESMA porta (<c>netsh http delete urlacl</c>, erro ignorado —
     /// mesmo padrão de "limpa antes de criar" de <see cref="ApplyAllowRule"/>) antes de criar a nova,
     /// pra nunca falhar com "já existe" numa reaplicação (ex.: reinstalação, porta trocada e trocada
-    /// de volta). <c>user=Everyone</c> (em vez de montar "DOMINIO\usuario" do usuário atual) — mais
-    /// simples e robusto (não depende de nenhuma montagem de string de domínio/usuário, nem de
-    /// detectar o usuário certo numa máquina com múltiplas contas), e o único efeito prático é
-    /// permitir ABRIR essa porta específica NESTA máquina — quem pode ALCANÇAR a porta de fora
-    /// continua decidido só pela regra de Firewall, nunca por esta reserva.
+    /// de volta). <c>user=Everyone</c> originalmente (em vez de montar "DOMINIO\usuario" do usuário
+    /// atual) — mais simples e robusto (não depende de nenhuma montagem de string de domínio/usuário,
+    /// nem de detectar o usuário certo numa máquina com múltiplas contas); TROCADO em v1.0.157 por
+    /// <c>sddl=D:(A;;GX;;;S-1-1-0)</c> pelo mesmo motivo de simplicidade/robustez, só que resolvido
+    /// (ver comentário completo dentro do método). O único efeito prático é permitir ABRIR essa porta
+    /// específica NESTA máquina — quem pode ALCANÇAR a porta de fora continua decidido só pela regra
+    /// de Firewall, nunca por esta reserva.
     /// </summary>
     public static (bool Ok, string? Error) ApplyUrlAclReservation(int port)
     {
         // Correção pós-entrega (v1.0.156, 2026-12-29, pedido do usuário "o botao pra desabilitar
         // automatico nao funciona" + Logs mostrando "o Windows recusou reservar a URL da porta
         // (código 1)"): até aqui só víamos o EXIT CODE do cmd.exe — nunca o texto que o próprio
-        // `netsh` imprime (ERROR_ALREADY_EXISTS, parâmetro inválido, SID não resolvido, etc.), porque
-        // Verb=runas EXIGE UseShellExecute=true pro Windows mostrar a janela de UAC, e
-        // UseShellExecute=true não permite redirecionar StandardOutput/StandardError do Process do
-        // .NET (limitação de sempre do framework, nada a ver com este projeto). Saída: pedir ao
-        // PRÓPRIO cmd.exe elevado pra escrever a saída do netsh num arquivo temporário (redirecionamento
-        // de shell, não do Process do .NET) e ler esse arquivo de volta depois do processo terminar —
-        // mesmo truque, mesmo motivo que o comentário de classe já descreve pra ApplyAllowRule não
-        // poder fazer isso hoje. Sem isso, "código 1" sozinho não diz nada: 1 é só o ExitCode genérico
-        // de erro do netsh pra qualquer causa (comando malformado, reserva conflitante, parâmetro
-        // rejeitado) — adivinhar qual dessas é a certa seria a 3a tentativa às cegas pro mesmo
-        // sintoma, o que a disciplina deste projeto pede pra NUNCA fazer (ver outros comentários
-        // "stop guessing" espalhados pela base) — melhor expor o texto real e decidir com ele na mão.
+        // `netsh` imprime, porque Verb=runas EXIGE UseShellExecute=true pro Windows mostrar a janela
+        // de UAC, e UseShellExecute=true não permite redirecionar StandardOutput/StandardError do
+        // Process do .NET (limitação de sempre do framework, nada a ver com este projeto). Saída:
+        // pedir ao PRÓPRIO cmd.exe elevado pra escrever a saída do netsh num arquivo temporário
+        // (redirecionamento de shell, não do Process do .NET) e ler esse arquivo de volta depois do
+        // processo terminar.
+        //
+        // Causa real encontrada (v1.0.157, mesmo dia, usuário mandou o Logs já com a saída do netsh
+        // graças à v1.0.156): "Falha ao criar SDDL. Erro: 1332 Parâmetro incorreto." — ERROR_NONE_MAPPED,
+        // do Windows tentando resolver a STRING "Everyone" pra um SID (LookupAccountName) e não
+        // conseguindo nesta máquina — sintoma clássico de Windows com idioma PT-BR, onde o grupo bem
+        // conhecido às vezes só é reconhecido pelo nome localizado ("Todos"), nunca pelo nome em
+        // inglês, dependendo da versão/configuração do Windows. (A outra linha do Log, "Falha ao
+        // excluir reserva de URL. Erro: 2 — arquivo não encontrado", é só o `netsh http delete urlacl`
+        // "falhando" por não existir reserva nenhuma ainda pra apagar — sempre esperado na primeira
+        // vez, sempre foi ignorado de propósito, só apareceu no Log porque v1.0.156 capturava TUDO
+        // sem filtrar; nunca foi parte do problema.)
+        //
+        // Fix: trocado `user=Everyone` por `sddl=D:(A;;GX;;;S-1-1-0)` — concede a mesma permissão
+        // (GENERIC_EXECUTE, suficiente pra abrir/escutar) pro MESMO grupo (Todos/Everyone), só que
+        // pelo SID universal S-1-1-0 direto, sem nenhuma resolução de nome por string — o mesmo SID
+        // em QUALQUER idioma/versão do Windows, PT-BR incluso. Evita de vez a dependência de locale
+        // que causou o 1332. A saída do `netsh http delete urlacl` voltou a ser descartada
+        // (`>nul 2>&1`, como era antes da v1.0.156) em vez de ir pro mesmo arquivo de log do `add` —
+        // ela é sempre "erro" na primeira execução (nada pra apagar ainda) e só teria poluído a
+        // mensagem de novo; só a saída do `add` (a que importa) continua sendo capturada.
         var logFile = Path.Combine(Path.GetTempPath(), $"cartucheira-urlacl-{port}-{Environment.ProcessId}.log");
 
         try
         {
-            var command = $"netsh http delete urlacl url=http://+:{port}/ >\"{logFile}\" 2>&1 & netsh http add urlacl url=http://+:{port}/ user=Everyone >>\"{logFile}\" 2>&1";
+            var command = $"netsh http delete urlacl url=http://+:{port}/ >nul 2>&1 & netsh http add urlacl url=http://+:{port}/ sddl=D:(A;;GX;;;S-1-1-0) >\"{logFile}\" 2>&1";
 
             var startInfo = new ProcessStartInfo
             {

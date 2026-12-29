@@ -165,9 +165,26 @@ public static class PlaylistDashboardFirewallGuard
     /// </summary>
     public static (bool Ok, string? Error) ApplyUrlAclReservation(int port)
     {
+        // Correção pós-entrega (v1.0.156, 2026-12-29, pedido do usuário "o botao pra desabilitar
+        // automatico nao funciona" + Logs mostrando "o Windows recusou reservar a URL da porta
+        // (código 1)"): até aqui só víamos o EXIT CODE do cmd.exe — nunca o texto que o próprio
+        // `netsh` imprime (ERROR_ALREADY_EXISTS, parâmetro inválido, SID não resolvido, etc.), porque
+        // Verb=runas EXIGE UseShellExecute=true pro Windows mostrar a janela de UAC, e
+        // UseShellExecute=true não permite redirecionar StandardOutput/StandardError do Process do
+        // .NET (limitação de sempre do framework, nada a ver com este projeto). Saída: pedir ao
+        // PRÓPRIO cmd.exe elevado pra escrever a saída do netsh num arquivo temporário (redirecionamento
+        // de shell, não do Process do .NET) e ler esse arquivo de volta depois do processo terminar —
+        // mesmo truque, mesmo motivo que o comentário de classe já descreve pra ApplyAllowRule não
+        // poder fazer isso hoje. Sem isso, "código 1" sozinho não diz nada: 1 é só o ExitCode genérico
+        // de erro do netsh pra qualquer causa (comando malformado, reserva conflitante, parâmetro
+        // rejeitado) — adivinhar qual dessas é a certa seria a 3a tentativa às cegas pro mesmo
+        // sintoma, o que a disciplina deste projeto pede pra NUNCA fazer (ver outros comentários
+        // "stop guessing" espalhados pela base) — melhor expor o texto real e decidir com ele na mão.
+        var logFile = Path.Combine(Path.GetTempPath(), $"cartucheira-urlacl-{port}-{Environment.ProcessId}.log");
+
         try
         {
-            var command = $"netsh http delete urlacl url=http://+:{port}/ >nul 2>&1 & netsh http add urlacl url=http://+:{port}/ user=Everyone";
+            var command = $"netsh http delete urlacl url=http://+:{port}/ >\"{logFile}\" 2>&1 & netsh http add urlacl url=http://+:{port}/ user=Everyone >>\"{logFile}\" 2>&1";
 
             var startInfo = new ProcessStartInfo
             {
@@ -188,7 +205,9 @@ public static class PlaylistDashboardFirewallGuard
 
             if (process.ExitCode != 0)
             {
-                return (false, $"o Windows recusou reservar a URL da porta (código {process.ExitCode}).");
+                var netshOutput = ReadLogFile(logFile);
+                var detalhe = string.IsNullOrWhiteSpace(netshOutput) ? string.Empty : $" Saída do netsh: {netshOutput}";
+                return (false, $"o Windows recusou reservar a URL da porta (código {process.ExitCode}).{detalhe}");
             }
 
             return (true, null);
@@ -200,6 +219,41 @@ public static class PlaylistDashboardFirewallGuard
         catch (Exception ex)
         {
             return (false, ex.Message);
+        }
+        finally
+        {
+            TryDeleteFile(logFile);
+        }
+    }
+
+    /// <summary>Lê (se existir) a saída que o cmd.exe elevado de <see cref="ApplyUrlAclReservation"/> redirecionou pro arquivo temporário — best-effort: qualquer falha de leitura vira string vazia, nunca lança (chamado só pra enriquecer uma mensagem de erro que já existe, nunca pode quebrar o caminho principal). Não apaga o arquivo (ver <see cref="TryDeleteFile"/>, chamado separadamente no `finally` de <see cref="ApplyUrlAclReservation"/>, pra deletar mesmo quando ESTE método não é chamado, ex.: no caminho de sucesso).</summary>
+    private static string ReadLogFile(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return string.Empty;
+            }
+
+            var text = File.ReadAllText(path).Trim();
+            return text.Length > 500 ? text[..500] + "…" : text;
+        }
+        catch (Exception)
+        {
+            return string.Empty;
+        }
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception)
+        {
+            // Best-effort — um arquivo temporário órfão não é um problema que valha a pena reportar.
         }
     }
 }

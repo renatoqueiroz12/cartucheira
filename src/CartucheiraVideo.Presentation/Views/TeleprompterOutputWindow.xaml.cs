@@ -164,6 +164,13 @@ public partial class TeleprompterOutputWindow : Window
         HighlightTextBox.Text = value;
         PromptTextBox.ScrollToHome();
         HighlightTextBox.ScrollToHome();
+
+        // Correção pós-entrega (v1.0.152, 2026-12-28, pedido do usuário "fica uma tarja no meio e não
+        // é isso, é uma tarja no texto que está sendo lido no momento" — retomando o pedido original,
+        // com imagem de referência de um teleprompter de TV, de marcar o TRECHO de leitura, "quebrando
+        // em duas linhas" quando precisar, não uma faixa genérica de altura fixa): recalcula os
+        // trechos do roteiro (ver <see cref="RebuildReadingSegments"/>) toda vez que o texto muda.
+        RebuildReadingSegments(value);
     }
 
     /// <summary>
@@ -222,6 +229,66 @@ public partial class TeleprompterOutputWindow : Window
     private bool _highlightMode;
 
     /// <summary>
+    /// Correção pós-entrega (v1.0.152, 2026-12-28): cada "trecho de leitura" do roteiro — um
+    /// parágrafo da Lauda, separado por quebra de linha no texto ORIGINAL — guardado como o par
+    /// (índice do primeiro caractere, índice logo depois do último) dentro da string exibida em
+    /// <see cref="PromptTextBox"/>/<see cref="HighlightTextBox"/>. Reconstruído toda vez que o texto
+    /// muda (<see cref="RebuildReadingSegments"/>, chamado por <see cref="SetText"/>) e consultado
+    /// toda vez que a tarja precisa saber "qual trecho está cruzando a linha de leitura agora"
+    /// (<see cref="RecomputeHighlightClip"/>). Um parágrafo em branco (linha vazia só de espaçamento
+    /// entre falas) nunca vira trecho — ver <see cref="AddReadingSegmentIfNotBlank"/>.
+    /// </summary>
+    private readonly List<(int Start, int EndExclusive)> _readingSegments = new();
+
+    /// <summary>
+    /// Correção pós-entrega (v1.0.152, 2026-12-28, pedido do usuário "é uma tarja no texto que está
+    /// sendo lido no momento" — ver comentário completo em <see cref="RecomputeHighlightClip"/>):
+    /// separa <paramref name="text"/> em trechos por quebra de linha (cada parágrafo da Lauda, do
+    /// jeito que o roteiro já vem formatado, é tratado como UM trecho de leitura — convenção normal
+    /// de roteiro de telejornal, cada parágrafo é uma "deixa" a ser lida de uma vez, podendo quebrar
+    /// em 2+ linhas na tela dependendo do tamanho da fonte/zoom, exatamente como no exemplo de
+    /// referência mostrado pelo usuário). Não usa <c>string.Split</c> porque os índices resultantes
+    /// precisam bater exatamente com a string de verdade armazenada em <see cref="PromptTextBox"/>.Text
+    /// (usada depois por <see cref="System.Windows.Controls.TextBox.GetRectFromCharacterIndex"/>), e
+    /// <c>Split</c> descartaria/deslocaria os separadores.
+    /// </summary>
+    private void RebuildReadingSegments(string text)
+    {
+        _readingSegments.Clear();
+        var start = 0;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] != '\n')
+            {
+                continue;
+            }
+
+            var end = i;
+            if (end > start && text[end - 1] == '\r')
+            {
+                end--; // "\r\n": o trecho não inclui o \r, mas os índices continuam batendo com o texto real.
+            }
+
+            AddReadingSegmentIfNotBlank(text, start, end);
+            start = i + 1;
+        }
+
+        AddReadingSegmentIfNotBlank(text, start, text.Length);
+    }
+
+    private void AddReadingSegmentIfNotBlank(string text, int start, int end)
+    {
+        for (var i = start; i < end; i++)
+        {
+            if (!char.IsWhiteSpace(text[i]))
+            {
+                _readingSegments.Add((start, end));
+                return;
+            }
+        }
+    }
+
+    /// <summary>
     /// Liga/desliga o visual "Realçar a linha atual" — pedido do usuário mostrando um print de
     /// teleprompter de TV: fundo branco, texto preto, e a linha exatamente na posição de leitura (a
     /// mesma marcada antes só por <see cref="CueLine"/>, uma linha fina) ganha uma tarja preta com
@@ -246,39 +313,107 @@ public partial class TeleprompterOutputWindow : Window
     }
 
     /// <summary>
-    /// Correção pós-entrega (v1.0.142, 2026-12-26): recorta <see cref="HighlightTextBox"/> pra só a
-    /// faixa de UMA linha, na mesma posição fixa de <see cref="CueLine"/> (<see cref="PositionCueLine"/>,
-    /// <see cref="CueLineFraction"/> da altura da janela) — fora dessa faixa, a caixa inteira (fundo
-    /// preto, texto branco) fica invisível, deixando aparecer por baixo o <see cref="PromptTextBox"/>
-    /// normal (fundo branco, texto preto). Altura da faixa = <c>FontFamily.LineSpacing</c> (API do
-    /// próprio WPF pro espaçamento de linha recomendado da fonte, como múltiplo do tamanho em pontos —
-    /// não um valor chutado) vezes o tamanho de fonte atual. Chamado sempre que a fonte muda
-    /// (<see cref="SetFontSize"/>), o modo muda (<see cref="SetHighlightMode"/>) ou a janela é
-    /// redimensionada/carregada (<see cref="PositionCueLine"/>) — os mesmos três gatilhos que já
-    /// reposicionavam <see cref="CueLine"/> antes desta versão.
+    /// Correção pós-entrega (v1.0.152, 2026-12-28, pedido do usuário "fica uma tarja no meio e não é
+    /// isso, é uma tarja no texto que está sendo lido no momento, revise isto" — retomando o pedido
+    /// original, com imagem de referência de um teleprompter de telejornal, de marcar o TRECHO que
+    /// está sendo lido, "quebrando o texto pra caber em duas linhas" quando precisar, e não uma faixa
+    /// de altura fixa igual pra qualquer trecho):
+    ///
+    /// ANTES (v1.0.142 até v1.0.151): a tarja era uma faixa de altura FIXA (uma linha,
+    /// <c>FontFamily.LineSpacing</c> vezes o tamanho de fonte), numa posição de tela FIXA
+    /// (<see cref="CueLineFraction"/> da altura da janela) — ela só mostrava, recortado, o que quer
+    /// que tivesse rolado pra debaixo daquela posição, sem nenhuma noção de "onde começa/termina a
+    /// frase". Pra um trecho de leitura mais longo que quebrasse em 2 linhas na tela, a tarja marcava
+    /// só MEIO trecho (a parte que caía dentro da faixa fixa) — exatamente o "fica uma tarja no meio"
+    /// que o usuário descreveu.
+    ///
+    /// AGORA: a tarja marca o TRECHO DE LEITURA INTEIRO (ver <see cref="_readingSegments"/>/
+    /// <see cref="RebuildReadingSegments"/> — um parágrafo do roteiro, do jeito que já vem formatado
+    /// na Lauda) que estiver cruzando a linha de leitura (<see cref="CueLineFraction"/> continua sendo
+    /// só o critério pra ESCOLHER qual trecho é "o atual", não mais a altura da tarja). O recorte
+    /// passa a ter a altura exata do trecho inteiro — 1 linha se ele for curto, 2+ se quebrar — lida
+    /// direto do layout real do texto via <see cref="System.Windows.Controls.TextBox.GetRectFromCharacterIndex"/>
+    /// (mesma API já usada por <c>SetScriptPosition</c> pra achar onde um ponto do roteiro está sendo
+    /// desenhado na tela; aqui aplicada no início e no fim do trecho, não só num ponto).
+    ///
+    /// Critério pra "qual trecho é o atual": percorre os trechos NA ORDEM do roteiro e usa o primeiro
+    /// cujo fim na tela ainda não passou da linha de leitura — ou seja, o trecho que ainda está
+    /// cruzando ou prestes a cruzar aquela posição, right-to-left/top-to-bottom, igual a como o olho
+    /// acompanha a rolagem. Continua funcionando igual nos dois modos de rolagem que já existiam
+    /// (manual/Play e acompanhamento por voz via <c>TeleprompterVoiceEngine.ScriptPositionChanged</c>)
+    /// porque os dois, no final, só mudam a ROLAGEM (<see cref="SyncHighlightScroll"/>) — não precisa
+    /// de nenhum dado novo de voz aqui, só de saber que trecho está onde depois que a rolagem já
+    /// mudou.
+    ///
+    /// Chamado sempre que a fonte muda (<see cref="SetFontSize"/>), o modo muda
+    /// (<see cref="SetHighlightMode"/>), a janela é redimensionada/carregada
+    /// (<see cref="PositionCueLine"/>) — e agora TAMBÉM sempre que a rolagem muda
+    /// (<see cref="SyncHighlightScroll"/>), porque "qual trecho está na linha agora" depende da
+    /// rolagem atual, diferente da faixa fixa de antes que não precisava saber disso.
     /// </summary>
     private void RecomputeHighlightClip()
     {
-        if (!_highlightMode || ActualWidth <= 0 || ActualHeight <= 0)
+        if (!_highlightMode || ActualWidth <= 0 || ActualHeight <= 0 || _readingSegments.Count == 0)
         {
             HighlightTextBox.Clip = null;
             return;
         }
 
-        var lineHeight = PromptTextBox.FontSize * PromptTextBox.FontFamily.LineSpacing;
         var bandTop = ActualHeight * CueLineFraction;
-        HighlightTextBox.Clip = new RectangleGeometry(new Rect(0, bandTop, ActualWidth, lineHeight));
+
+        for (var i = 0; i < _readingSegments.Count; i++)
+        {
+            var (start, end) = _readingSegments[i];
+            Rect top, bottom;
+            try
+            {
+                // Mesma API de GetRectFromCharacterIndex usada por SetScriptPosition — devolve a
+                // posição em coordenadas da ÁREA VISÍVEL (já considerando a rolagem atual), não do
+                // documento inteiro, por isso dá pra usar direto no Clip (que também é nessas mesmas
+                // coordenadas), sem nenhuma conta extra de VerticalOffset.
+                top = PromptTextBox.GetRectFromCharacterIndex(start);
+                bottom = PromptTextBox.GetRectFromCharacterIndex(Math.Max(start, end - 1), true);
+            }
+            catch (Exception)
+            {
+                // Layout ainda não calculado pra este trecho (texto acabou de trocar, janela ainda
+                // medindo) — tenta o próximo trecho agora; a próxima chamada (fonte/rolagem/resize)
+                // recalcula tudo de novo.
+                continue;
+            }
+
+            var segmentTop = Math.Min(top.Top, bottom.Top);
+            var segmentBottom = Math.Max(top.Bottom, bottom.Bottom);
+
+            // "Ainda não passou da linha de leitura" = este é o trecho atual (ou o último trecho do
+            // roteiro, se nenhum tiver chegado lá ainda — evita ficar sem tarja nenhuma no fim do texto).
+            if (segmentBottom >= bandTop || i == _readingSegments.Count - 1)
+            {
+                HighlightTextBox.Clip = new RectangleGeometry(new Rect(0, segmentTop, ActualWidth, Math.Max(0, segmentBottom - segmentTop)));
+                return;
+            }
+        }
+
+        HighlightTextBox.Clip = null;
     }
 
     /// <summary>
-    /// Correção pós-entrega (v1.0.142, 2026-12-26): mantém <see cref="HighlightTextBox"/> rolando
-    /// EXATAMENTE junto com <see cref="PromptTextBox"/> — chamado depois de toda operação que muda a
-    /// posição de rolagem (setas/roda do mouse, controle remoto, acompanhamento por voz). Sem isto, no
-    /// modo "Realçar a linha atual" o texto visível dentro da faixa preta ficaria dessincronizado do
-    /// texto por baixo, mostrando a linha ERRADA em destaque. Seguro chamar mesmo no modo clássico
-    /// (<see cref="HighlightTextBox"/> escondida, custo irrelevante de manter sua rolagem em dia).
+    /// Correção pós-entrega (v1.0.142, 2026-12-26; recálculo da tarja adicionado na v1.0.152):
+    /// mantém <see cref="HighlightTextBox"/> rolando EXATAMENTE junto com <see cref="PromptTextBox"/>
+    /// — chamado depois de toda operação que muda a posição de rolagem (setas/roda do mouse, controle
+    /// remoto, acompanhamento por voz). Sem isto, no modo "Realçar a linha atual" o texto visível
+    /// dentro da tarja ficaria dessincronizado do texto por baixo, mostrando o trecho ERRADO em
+    /// destaque. Desde a v1.0.152 também recalcula QUAL trecho está em destaque
+    /// (<see cref="RecomputeHighlightClip"/>), porque isso agora depende da posição de rolagem (antes
+    /// a faixa era fixa e não precisava recalcular a cada rolagem). Seguro chamar mesmo no modo
+    /// clássico (<see cref="HighlightTextBox"/> escondida, custo irrelevante de manter sua rolagem e
+    /// seu recorte em dia).
     /// </summary>
-    private void SyncHighlightScroll() => HighlightTextBox.ScrollToVerticalOffset(PromptTextBox.VerticalOffset);
+    private void SyncHighlightScroll()
+    {
+        HighlightTextBox.ScrollToVerticalOffset(PromptTextBox.VerticalOffset);
+        RecomputeHighlightClip();
+    }
 
     /// <summary>Sprint Controle-Remoto-TP, parte 3 (2026-11-17, pedido do usuário "o que tiver no tp precisa aparecer ali... com os controles de tp"): guardado separado do próprio <see cref="ScaleTransform"/> porque não dá pra "perguntar" pro <see cref="Transform"/> atual se ele é a identidade ou um espelho sem comparar referência — mais simples ter o bool de verdade. Lido por <see cref="IsMirrored"/>, que o <c>TeleprompterViewModel</c> expõe pro espelho da dashboard web saber se deve espelhar o texto também.</summary>
     private bool _mirrored;

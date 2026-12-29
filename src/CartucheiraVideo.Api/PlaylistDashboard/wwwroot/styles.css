@@ -447,6 +447,20 @@ button.danger:hover {
   font-size: 13px;
 }
 
+/* Correção pós-entrega (v1.0.154, 2026-12-29, pedido do usuário "não está funcionando o controle
+   pelo dashboard"): aviso de "tela do Teleprompter fechada" — âmbar (não vermelho, não é erro de
+   rede/sessão, é só um estado esperado: ninguém abriu a tela de saída ainda) pra diferenciar
+   visualmente de #tp-error (.error, vermelho, falha de verdade na comunicação com a Cartucheira). */
+.tp-window-closed-warning {
+  color: var(--amber);
+  font-size: 13px;
+  border: 1px solid var(--amber);
+  border-radius: var(--radius);
+  padding: 8px 12px;
+  margin: 8px 0 0;
+  background: rgba(227, 179, 65, 0.08);
+}
+
 #new-lauda-form {
   flex-direction: column;
   gap: 0;

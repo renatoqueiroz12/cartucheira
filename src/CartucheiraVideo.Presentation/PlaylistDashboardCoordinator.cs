@@ -143,6 +143,10 @@ public sealed class PlaylistDashboardCoordinator : IDisposable
         host.RegisterApiRoute("POST", "/api/teleprompter/autoscroll/play", (_, body, _) => HandleTeleprompterAutoScrollPlay(body));
         host.RegisterApiRoute("POST", "/api/teleprompter/autoscroll/speed", (_, body, _) => HandleTeleprompterAutoScrollSpeed(body));
 
+        // Correção pós-entrega (v1.0.154, 2026-12-29, pedido do usuário "o dashboard precisa
+        // controlar até o tamanho da fonte"): nova rota, mesmo critério de acesso das outras.
+        host.RegisterApiRoute("POST", "/api/teleprompter/font-size", (_, body, _) => HandleTeleprompterSetFontSize(body));
+
         // Sprint Controle-Remoto-TP, parte 2 (2026-11-17): canal de push em vez da dashboard ter que
         // perguntar de novo e de novo. GET /api/teleprompter/state acima continua existindo — é o
         // que a dashboard usa pra pegar o estado inicial ao abrir a view, antes do EventSource
@@ -247,7 +251,8 @@ public sealed class PlaylistDashboardCoordinator : IDisposable
         _teleprompter.IsAutoScrollPlaying,
         _teleprompter.AutoScrollSpeed,
         _teleprompter.FontSizePt,
-        _teleprompter.IsMirrored);
+        _teleprompter.IsMirrored,
+        _teleprompter.IsOutputWindowOpen);
 
     /// <summary>Sprint Controle-Remoto-TP (2026-11-17) — POST /api/teleprompter/manual: liga/desliga o controle manual remoto (ver <see cref="ViewModels.TeleprompterViewModel.SetManualOverride"/> pro efeito completo, incluindo desligar a voz junto ao ligar).</summary>
     private PlaylistDashboardResponse HandleSetTeleprompterManual(string? body)
@@ -416,6 +421,34 @@ public sealed class PlaylistDashboardCoordinator : IDisposable
         return PlaylistDashboardResponse.Json(JsonSerializer.Serialize(ToTeleprompterStateDto(), JsonOptions));
     }
 
+    /// <summary>
+    /// Correção pós-entrega (v1.0.154, 2026-12-29, pedido do usuário "o dashboard precisa controlar
+    /// até o tamanho da fonte"): POST /api/teleprompter/font-size — ajusta o tamanho de fonte da
+    /// janela de saída em tempo real (ver <see cref="ViewModels.TeleprompterViewModel.SetFontSizeRemote"/>
+    /// pro clamp/gate completos). Nunca devolve 409 fora do manual, mesmo critério das outras rotas de
+    /// controle desta sprint — ver <see cref="HandleSetTeleprompterManual"/>.
+    /// </summary>
+    private PlaylistDashboardResponse HandleTeleprompterSetFontSize(string? body)
+    {
+        SetFontSizeRequest? request;
+        try
+        {
+            request = string.IsNullOrWhiteSpace(body) ? null : JsonSerializer.Deserialize<SetFontSizeRequest>(body, JsonOptions);
+        }
+        catch (JsonException)
+        {
+            return PlaylistDashboardResponse.PlainTextError(400, "corpo da requisição inválido (esperado JSON com \"pointSize\": número).");
+        }
+
+        if (request is null)
+        {
+            return PlaylistDashboardResponse.PlainTextError(400, "\"pointSize\" é obrigatório (número).");
+        }
+
+        _teleprompter.SetFontSizeRemote(request.PointSize);
+        return PlaylistDashboardResponse.Json(JsonSerializer.Serialize(ToTeleprompterStateDto(), JsonOptions));
+    }
+
     /// <summary>Sprint GC (2026-11-17) — GET /api/gc/state: estado atual (manual ou automático, campos no ar, se é o GC padrão) pro controle remoto da dashboard, tanto ao abrir a view quanto no estado inicial antes do EventSource conectar.</summary>
     private PlaylistDashboardResponse HandleGetGcState() =>
         PlaylistDashboardResponse.Json(JsonSerializer.Serialize(ToGcStateDto(), JsonOptions));
@@ -519,6 +552,14 @@ public sealed class PlaylistDashboardCoordinator : IDisposable
     /// <see cref="AutoScrollSpeed"/> (estado do Play remoto), <see cref="FontSizePt"/>/
     /// <see cref="Mirrored"/> (só pra dashboard desenhar o espelho fiel ao tamanho de fonte/
     /// orientação reais da janela local, sem ter que duplicar essa configuração).
+    ///
+    /// Correção pós-entrega (v1.0.154, 2026-12-29, pedido do usuário "não está funcionando o
+    /// controle pelo dashboard"): <see cref="WindowOpen"/> novo — até aqui, qualquer comando remoto
+    /// (rolagem/manual/fonte) com a janela de saída do Teleprompter FECHADA (nenhuma tela/NDI
+    /// configurada agora) simplesmente não tinha efeito nenhum, sem nenhum aviso — o operador via o
+    /// botão "funcionar" (resposta 200 OK) sem nada mudar na saída de vídeo, parecendo um bug. Exposto
+    /// aqui pra dashboard avisar isso claramente (ver <c>app.js</c>) em vez de deixar o operador
+    /// adivinhando por que os controles não fazem nada.
     /// </summary>
     private sealed record TeleprompterStateDto(
         bool ManualOverride,
@@ -527,7 +568,8 @@ public sealed class PlaylistDashboardCoordinator : IDisposable
         bool AutoScrollPlaying,
         double AutoScrollSpeed,
         double FontSizePt,
-        bool Mirrored);
+        bool Mirrored,
+        bool WindowOpen);
 
     private sealed record SetTeleprompterManualRequest(bool Enabled);
 
@@ -536,6 +578,8 @@ public sealed class PlaylistDashboardCoordinator : IDisposable
     private sealed record ScrollStepRequest(string? Direction);
 
     private sealed record ScrollToRequest(double Fraction);
+
+    private sealed record SetFontSizeRequest(double PointSize);
 
     private sealed record AutoScrollPlayRequest(bool Playing);
 

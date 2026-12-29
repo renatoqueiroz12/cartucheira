@@ -252,6 +252,14 @@
             <input type="checkbox" id="tp-manual-toggle" /> Controle manual (desliga o automático e a voz)
           </label>
 
+          <!-- Correção pós-entrega (v1.0.154, 2026-12-29, pedido do usuário "não está funcionando o
+               controle pelo dashboard"): até aqui, clicar nos controles de rolagem/fonte com a tela
+               do Teleprompter fechada (nenhum monitor/NDI configurado agora na Cartucheira) não tinha
+               NENHUM efeito e NENHUM aviso — parecia um bug. Agora mostra isso explicitamente (ver
+               app.js#applyTeleprompterState) em vez de deixar o operador adivinhando por que os
+               botões "não funcionam". -->
+          <p id="tp-window-closed-warning" class="tp-window-closed-warning hidden">⚠ A tela de saída do Teleprompter não está aberta agora na Cartucheira (nenhuma tela/NDI configurada pro Teleprompter, ou a janela ainda não abriu) — os controles abaixo não têm efeito nenhum até ela abrir.</p>
+
           <!-- Espelho da tela do TP — ver comentário da seção sobre a pesquisa que confirmou esta
                abordagem (texto+posição, não vídeo). scaleX(-1) via JS quando a janela real está
                espelhada (tp-mirror-flipped). -->
@@ -278,6 +286,16 @@
               <label for="tp-speed-slider">Velocidade</label>
               <input type="range" id="tp-speed-slider" min="1" max="10" step="0.1" value="5" />
               <span id="tp-speed-value">5.0</span>
+            </div>
+            <!-- Correção pós-entrega (v1.0.154, 2026-12-29, pedido do usuário "o dashboard precisa
+                 controlar até o tamanho da fonte"): mesmo padrão do slider de Velocidade acima —
+                 "input" dá feedback imediato do número, "change" (soltar o slider) é quem manda a
+                 chamada de rede de verdade (ver app.js). Min/max (12-500) iguais ao clamp de
+                 TeleprompterViewModel.SetFontSizeRemote/TeleprompterSettingsViewModel.FontSizePt. -->
+            <div class="tp-controls-row tp-font-row">
+              <label for="tp-font-slider">Tamanho da fonte</label>
+              <input type="range" id="tp-font-slider" min="12" max="500" step="1" value="54" />
+              <span id="tp-font-value">54</span>
             </div>
           </div>
         </div>

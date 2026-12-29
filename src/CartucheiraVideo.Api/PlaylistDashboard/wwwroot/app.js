@@ -68,6 +68,12 @@ const tpPlayPauseButton = document.getElementById("tp-play-pause-button");
 const tpSpeedSlider = document.getElementById("tp-speed-slider");
 const tpSpeedValue = document.getElementById("tp-speed-value");
 
+// Correção pós-entrega (v1.0.154, 2026-12-29): aviso de "tela do TP fechada" + controle remoto de
+// tamanho de fonte (pedido do usuário "o dashboard precisa controlar até o tamanho da fonte").
+const tpWindowClosedWarning = document.getElementById("tp-window-closed-warning");
+const tpFontSlider = document.getElementById("tp-font-slider");
+const tpFontValue = document.getElementById("tp-font-value");
+
 // Sprint Playlist-TP (2026-11-17) — navegador Programa→Edição→Laudas dentro da própria view
 // Teleprompter, pra carregar o texto de uma Lauda já escrita pela produção sem precisar digitar na
 // mão. Ver comentário completo no index.html (seção acima de #tp-text-input) sobre as duas decisões
@@ -220,6 +226,10 @@ let gcPlaylistEditionId = null;
 // (ver applyTeleprompterState): enquanto o usuário está arrastando o slider de velocidade, um
 // evento "state" chegando no meio do arrasto não deveria resetar a posição dele.
 let tpSpeedDragging = false;
+
+// Correção pós-entrega (v1.0.154, 2026-12-29) — mesmo cuidado acima, agora pro slider de tamanho de
+// fonte (pedido do usuário "o dashboard precisa controlar até o tamanho da fonte").
+let tpFontDragging = false;
 
 function showError(message) {
   errorMessage.textContent = message;
@@ -1360,6 +1370,24 @@ function applyTeleprompterState(state) {
   tpPlayPauseButton.disabled = !controlsEnabled;
   tpSpeedSlider.disabled = !controlsEnabled;
 
+  // Correção pós-entrega (v1.0.154, 2026-12-29, pedido do usuário "não está funcionando o controle
+  // pelo dashboard"): windowOpen novo no estado (ver TeleprompterViewModel.IsOutputWindowOpen) —
+  // antes, clicar nestes controles sem a tela do Teleprompter aberta na Cartucheira não tinha efeito
+  // NENHUM e nenhum aviso aparecia, parecendo um bug do dashboard. Agora mostra isso explicitamente e
+  // desabilita os mesmos controles de rolagem/fonte (continuam fazendo sentido ligar o manual mesmo
+  // sem janela — é o que ABRE a janela quando o Deck fonte carregar algo, ver NotifyDeckLoaded).
+  const windowOpen = state.windowOpen !== false;
+  tpWindowClosedWarning.classList.toggle("hidden", windowOpen);
+  tpJumpStartButton.disabled = tpJumpStartButton.disabled || !windowOpen;
+  tpStepUpButton.disabled = tpStepUpButton.disabled || !windowOpen;
+  tpStepDownButton.disabled = tpStepDownButton.disabled || !windowOpen;
+  tpPlayPauseButton.disabled = tpPlayPauseButton.disabled || !windowOpen;
+  tpFontSlider.disabled = !controlsEnabled || !windowOpen;
+  if (!tpFontDragging && state.fontSizePt) {
+    tpFontSlider.value = state.fontSizePt;
+    tpFontValue.textContent = Math.round(state.fontSizePt);
+  }
+
   // Não sobrescreve o que a pessoa está digitando agora (foco no campo) — só atualiza o texto
   // mostrado quando o campo não está em uso, pra não "brigar" com quem está editando.
   if (document.activeElement !== tpTextInput) {
@@ -1523,6 +1551,26 @@ tpSpeedSlider.addEventListener("change", async () => {
     tpError.classList.remove("hidden");
   } finally {
     tpSpeedDragging = false;
+  }
+});
+
+// Correção pós-entrega (v1.0.154, 2026-12-29, pedido do usuário "o dashboard precisa controlar até
+// o tamanho da fonte") — mesmo padrão exato do slider de Velocidade acima (input = feedback
+// imediato do número, change = chamada de rede ao soltar).
+tpFontSlider.addEventListener("input", () => {
+  tpFontDragging = true;
+  tpFontValue.textContent = Math.round(Number(tpFontSlider.value));
+});
+
+tpFontSlider.addEventListener("change", async () => {
+  tpError.classList.add("hidden");
+  try {
+    applyTeleprompterState(await apiPost("/api/teleprompter/font-size", { pointSize: Number(tpFontSlider.value) }));
+  } catch (err) {
+    tpError.textContent = err.message;
+    tpError.classList.remove("hidden");
+  } finally {
+    tpFontDragging = false;
   }
 });
 

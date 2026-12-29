@@ -211,6 +211,22 @@ public sealed class TeleprompterViewModel : IDisposable
     public bool IsMirrored => RunOnUiThread(() => _window?.IsMirrored ?? false);
 
     /// <summary>
+    /// Correção pós-entrega (v1.0.154, 2026-12-29, pedido do usuário "não está funcionando o
+    /// controle pelo dashboard"): até aqui, TODO comando remoto de rolagem/manual
+    /// (<see cref="StepScroll"/>/<see cref="JumpToStart"/>/<see cref="SetScrollFractionRemote"/>/
+    /// <see cref="SetFontSizeRemote"/>) simplesmente IGNORA silenciosamente qualquer chamada quando
+    /// <c>_window</c> é nulo (nenhuma tela de saída do Teleprompter aberta agora) — a requisição HTTP
+    /// volta 200 OK do mesmo jeito (ver <see cref="PlaylistDashboardCoordinator"/>), porque não é bem
+    /// um "erro", só não tem janela nenhuma pra aplicar o comando. Isso faz o controle remoto parecer
+    /// quebrado (clica, nada acontece, nenhum erro aparece) quando na verdade a causa é mais simples:
+    /// a tela do Teleprompter não está aberta nesse momento (ex.: nenhum monitor/NDI configurado em
+    /// Configurações pro Teleprompter, ou o Deck fonte não tem texto carregado ainda). Exposto aqui
+    /// pra dashboard poder MOSTRAR esse estado em vez de deixar o operador adivinhando (ver
+    /// <c>PlaylistDashboardCoordinator.ToTeleprompterStateDto</c>/<c>app.js</c>).
+    /// </summary>
+    public bool IsOutputWindowOpen => RunOnUiThread(() => _window is not null);
+
+    /// <summary>
     /// Fix v1.0.99 (2026-11-17) — marshala uma LEITURA (função com retorno) pra UI thread quando quem
     /// chama não é ela, e executa direto (sem Dispatcher nenhum) quando quem chama já É a UI thread —
     /// evita um <c>Dispatcher.Invoke</c> redundante nas chamadas de dentro da própria janela/ViewModel
@@ -493,6 +509,30 @@ public sealed class TeleprompterViewModel : IDisposable
             }
 
             _window.SetScrollFraction(fraction);
+            RaiseStateChanged();
+        });
+    }
+
+    /// <summary>
+    /// Correção pós-entrega (v1.0.154, 2026-12-29, pedido do usuário "o dashboard precisa controlar
+    /// até o tamanho da fonte"): ajusta o tamanho de fonte da janela de saída direto pela dashboard
+    /// web, POST /api/teleprompter/font-size — mesmo gate de sempre (só com o manual ligado e a
+    /// janela já aberta, ver <see cref="IsOutputWindowOpen"/> pro operador saber por que não teve
+    /// efeito quando não há janela). Mesmo clamp (12-500) de
+    /// <see cref="TeleprompterSettingsViewModel.FontSizePt"/> — valor aplicado aqui é só EM TEMPO
+    /// REAL na janela já aberta, nunca gravado em Configurações (trocar a fonte pela dashboard durante
+    /// uma transmissão não deve mudar o padrão salvo, só o que está na tela agora).
+    /// </summary>
+    public void SetFontSizeRemote(double pointSize)
+    {
+        Application.Current?.Dispatcher.Invoke(() =>
+        {
+            if (!_isManualOverride || _window is null)
+            {
+                return;
+            }
+
+            _window.SetFontSize(Math.Clamp(pointSize, 12, 500));
             RaiseStateChanged();
         });
     }

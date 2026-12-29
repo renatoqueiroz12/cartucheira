@@ -61,6 +61,16 @@ namespace CartucheiraVideo.Presentation.ViewModels;
 ///    marshalar pra UI thread (<c>Dispatcher.Invoke</c>), porque só nessa parte 2 ficou claro que
 ///    os dois são chamados de uma thread de requisição HTTP em segundo plano, nunca da UI thread.
 /// </summary>
+/// <summary>v1.0.159 — os dois modos de cronômetro que o usuário pediu, escolhidos "na hora" pelo dashboard (ver <see cref="TeleprompterViewModel.SetChronometerMode"/>).</summary>
+public enum TeleprompterChronometerMode
+{
+    /// <summary>Progressivo — sobe de 00:00:00, sem limite (cronômetro normal/stopwatch).</summary>
+    CountUp,
+
+    /// <summary>Regressivo — desce a partir de uma duração definida (<see cref="TeleprompterViewModel.SetChronometerDuration"/>) até 00:00:00, onde fica parado.</summary>
+    CountDown,
+}
+
 public sealed class TeleprompterViewModel : IDisposable
 {
     private readonly DeckViewModel _deckA;
@@ -188,6 +198,49 @@ public sealed class TeleprompterViewModel : IDisposable
     private DispatcherTimer? _scrollSyncTimer;
     private double _lastKnownScrollFraction;
 
+    /// <summary>
+    /// v1.0.159 — estado do cronômetro (pedido do usuário "colocar a função de cronômetro, acionando
+    /// pelo dashboard, ele pega a parte inferior da tela do tp e mostra o tempo [...] qd desativa o
+    /// cronômetro ele volta ao normal"). Independente do controle manual
+    /// (<see cref="_isManualOverride"/>) de propósito — é um gráfico à parte, sobreposto à tela do TP,
+    /// não um jeito de mostrar o texto; faz sentido ligado tanto no automático quanto no manual.
+    ///
+    /// Dois modos escolhidos pelo usuário ao ser perguntado ("Os dois (escolher na hora)"):
+    /// progressivo (cronômetro normal, sobe de 00:00:00) e regressivo (contagem regressiva a partir de
+    /// <see cref="_chronometerDuration"/>, nunca passa de 00:00:00 pra negativo — fica parado em zero).
+    ///
+    /// Tempo acumulado guardado em duas partes, mesmo princípio de qualquer cronômetro de verdade:
+    /// <see cref="_chronometerAccumulated"/> (soma de todos os trechos já tocados antes do Stop/Pausa
+    /// mais recente) + <see cref="_chronometerStopwatch"/> (tempo decorrido desde o Play mais recente,
+    /// null enquanto pausado) — <see cref="CurrentChronometerElapsed"/> soma os dois. Controles
+    /// escolhidos pelo usuário ao ser perguntado ("Tudo igual à referência, inclui Gravar/lap"): os 5
+    /// da referência TPNews — Ocultar/Exibir (<see cref="SetChronometerVisible"/>), Play
+    /// (<see cref="ChronometerPlay"/>), Stop/Pausa (<see cref="ChronometerStop"/>), Gravar/lap
+    /// (<see cref="ChronometerLap"/>, marca o tempo atual numa lista sem parar a contagem) e Reiniciar
+    /// (<see cref="ChronometerReset"/>, zera tempo acumulado e a lista de voltas, mas NÃO para se
+    /// estiver tocando — mesmo comportamento de qualquer cronômetro físico).
+    /// </summary>
+    private bool _chronometerVisible;
+
+    private bool _chronometerRunning;
+    private TeleprompterChronometerMode _chronometerMode = TeleprompterChronometerMode.CountUp;
+    private TimeSpan _chronometerDuration = TimeSpan.FromMinutes(2);
+    private TimeSpan _chronometerAccumulated = TimeSpan.Zero;
+    private Stopwatch? _chronometerStopwatch;
+    private readonly List<TimeSpan> _chronometerLaps = new();
+
+    /// <summary>
+    /// v1.0.159 — intervalo do tick que atualiza o texto na tela E empurra o estado pra dashboard
+    /// (<see cref="RaiseStateChanged"/>) enquanto o cronômetro está tocando. 200ms (5x/s) é suave o
+    /// bastante pra um cronômetro de segundos sem gerar tráfego SSE excessivo — mais rápido que
+    /// <see cref="ScrollSyncInterval"/> de propósito, porque aqui o número muda sozinho o tempo todo
+    /// (não só quando algo externo mexe nele), então herdar os 150ms do scroll-sync faria o cronômetro
+    /// "pular" de 200 em 200ms em vez de parecer contar liso.
+    /// </summary>
+    private static readonly TimeSpan ChronometerTickInterval = TimeSpan.FromMilliseconds(200);
+
+    private DispatcherTimer? _chronometerTimer;
+
     /// <summary>Sprint Controle-Remoto-TP (2026-11-17) — exposto pro <c>PlaylistDashboardCoordinator</c> relatar o estado atual (GET /api/teleprompter/state).</summary>
     public bool IsManualOverride => _isManualOverride;
 
@@ -225,6 +278,24 @@ public sealed class TeleprompterViewModel : IDisposable
     /// <c>PlaylistDashboardCoordinator.ToTeleprompterStateDto</c>/<c>app.js</c>).
     /// </summary>
     public bool IsOutputWindowOpen => RunOnUiThread(() => _window is not null);
+
+    /// <summary>v1.0.159 — cronômetro visível na tela agora (ver <see cref="SetChronometerVisible"/>), pro dashboard refletir o estado de Ocultar/Exibir mesmo depois de um F5/reabrir a página.</summary>
+    public bool IsChronometerVisible => _chronometerVisible;
+
+    /// <summary>v1.0.159 — cronômetro tocando (true) ou pausado (false) agora.</summary>
+    public bool IsChronometerRunning => _chronometerRunning;
+
+    /// <summary>v1.0.159 — modo atual como string ("up"/"down") pra serializar fácil no DTO JSON, sem expor o enum C# direto na API.</summary>
+    public string ChronometerMode => _chronometerMode == TeleprompterChronometerMode.CountDown ? "down" : "up";
+
+    /// <summary>v1.0.159 — duração configurada do regressivo, em segundos (irrelevante no progressivo, mas sempre mandado pro dashboard conseguir mostrar/editar o campo mesmo trocando de modo).</summary>
+    public double ChronometerDurationSeconds => _chronometerDuration.TotalSeconds;
+
+    /// <summary>v1.0.159 — tempo decorrido desde o último Reiniciar, em segundos, sempre contando PRA CIMA independente do modo (ver <see cref="CurrentChronometerElapsed"/>) — o dashboard calcula o que mostrar (decorrido direto, ou duração-decorrido no regressivo) com os mesmos dois números que a própria janela de saída usa.</summary>
+    public double ChronometerElapsedSeconds => RunOnUiThread(() => CurrentChronometerElapsed().TotalSeconds);
+
+    /// <summary>v1.0.159 — tempos marcados por "Gravar" (lap), em segundos, na ordem em que foram gravados — lista zerada por <see cref="ChronometerReset"/>.</summary>
+    public IReadOnlyList<double> ChronometerLapsSeconds => _chronometerLaps.Select(l => l.TotalSeconds).ToList();
 
     /// <summary>
     /// Fix v1.0.99 (2026-11-17) — marshala uma LEITURA (função com retorno) pra UI thread quando quem
@@ -606,6 +677,168 @@ public sealed class TeleprompterViewModel : IDisposable
     }
 
     /// <summary>
+    /// v1.0.159 — mostra/esconde a faixa do cronômetro na tela do TP (<see cref="TeleprompterOutputWindow.SetChronometerVisible"/>),
+    /// o "Ocultar/Exibir" da referência TPNews. Chamado pelo <c>PlaylistDashboardCoordinator</c>
+    /// (POST /api/teleprompter/chronometer/visible). Não depende de <see cref="_isManualOverride"/> de
+    /// propósito (ver comentário completo em <see cref="_chronometerVisible"/>). Empurra o texto atual
+    /// pra janela ao exibir (senão ela mostraria "00:00:00" por um instante até o próximo tick do
+    /// timer, se já havia tempo decorrido de antes).
+    /// </summary>
+    public void SetChronometerVisible(bool visible)
+    {
+        Application.Current?.Dispatcher.Invoke(() =>
+        {
+            if (_chronometerVisible == visible)
+            {
+                return;
+            }
+
+            _chronometerVisible = visible;
+            _window?.SetChronometerVisible(visible);
+            UpdateChronometerDisplay();
+            RaiseStateChanged();
+        });
+    }
+
+    /// <summary>v1.0.159 — troca entre progressivo/regressivo (ver <see cref="TeleprompterChronometerMode"/>), escolhido "na hora" pelo dashboard. Não reinicia nem pausa a contagem — só muda o que é MOSTRADO (decorrido direto, ou duração-decorrido), mesmo princípio de trocar o mostrador de um cronômetro físico sem resetar o mecanismo por dentro.</summary>
+    public void SetChronometerMode(bool countDown)
+    {
+        Application.Current?.Dispatcher.Invoke(() =>
+        {
+            var mode = countDown ? TeleprompterChronometerMode.CountDown : TeleprompterChronometerMode.CountUp;
+            if (_chronometerMode == mode)
+            {
+                return;
+            }
+
+            _chronometerMode = mode;
+            UpdateChronometerDisplay();
+            RaiseStateChanged();
+        });
+    }
+
+    /// <summary>v1.0.159 — define a duração do regressivo, em segundos (campo da dashboard, ex.: "2:00" → 120). Limitado a 24h (86400s) só pra evitar um valor absurdo digitado errado — nenhum pedido do usuário por um teto específico.</summary>
+    public void SetChronometerDuration(double seconds)
+    {
+        Application.Current?.Dispatcher.Invoke(() =>
+        {
+            _chronometerDuration = TimeSpan.FromSeconds(Math.Clamp(seconds, 0, 86_400));
+            UpdateChronometerDisplay();
+            RaiseStateChanged();
+        });
+    }
+
+    /// <summary>v1.0.159 — "Play" da referência: retoma a contagem de onde parou (ou do zero, se nunca tocou/acabou de ser reiniciado). Idempotente (Play enquanto já toca não faz nada).</summary>
+    public void ChronometerPlay()
+    {
+        Application.Current?.Dispatcher.Invoke(() =>
+        {
+            if (_chronometerRunning)
+            {
+                return;
+            }
+
+            _chronometerRunning = true;
+            _chronometerStopwatch = Stopwatch.StartNew();
+            StartChronometerTimer();
+            RaiseStateChanged();
+        });
+    }
+
+    /// <summary>v1.0.159 — "Stop" da referência: na prática uma PAUSA (guarda o tempo decorrido em <see cref="_chronometerAccumulated"/>, "Reiniciar" é quem zera de verdade) — mesmo comportamento de qualquer cronômetro de mão, inclusive o da própria referência TPNews (Stop não apaga o tempo mostrado, só para de contar).</summary>
+    public void ChronometerStop()
+    {
+        Application.Current?.Dispatcher.Invoke(() =>
+        {
+            if (!_chronometerRunning)
+            {
+                return;
+            }
+
+            _chronometerAccumulated = CurrentChronometerElapsed();
+            _chronometerStopwatch = null;
+            _chronometerRunning = false;
+            StopChronometerTimer();
+            RaiseStateChanged();
+        });
+    }
+
+    /// <summary>v1.0.159 — "Reiniciar" da referência: zera tempo acumulado e a lista de voltas. Continua tocando se já estava tocando (reinicia a contagem de novo do zero, sem precisar dar Play de novo) — mesmo comportamento de um cronômetro físico, cujo botão de reset não pausa sozinho.</summary>
+    public void ChronometerReset()
+    {
+        Application.Current?.Dispatcher.Invoke(() =>
+        {
+            _chronometerAccumulated = TimeSpan.Zero;
+            _chronometerStopwatch = _chronometerRunning ? Stopwatch.StartNew() : null;
+            _chronometerLaps.Clear();
+            UpdateChronometerDisplay();
+            RaiseStateChanged();
+        });
+    }
+
+    /// <summary>v1.0.159 — "Gravar" da referência (lap): marca o tempo decorrido AGORA numa lista, sem parar nem alterar a contagem — útil pro apresentador marcar quanto tempo um bloco específico levou sem perder a contagem total.</summary>
+    public void ChronometerLap()
+    {
+        Application.Current?.Dispatcher.Invoke(() =>
+        {
+            _chronometerLaps.Add(CurrentChronometerElapsed());
+            RaiseStateChanged();
+        });
+    }
+
+    private TimeSpan CurrentChronometerElapsed() => _chronometerAccumulated + (_chronometerStopwatch?.Elapsed ?? TimeSpan.Zero);
+
+    private static TimeSpan ChronometerMaxZero(TimeSpan value) => value < TimeSpan.Zero ? TimeSpan.Zero : value;
+
+    /// <summary>v1.0.159 — formato HH:MM:SS sempre com as 3 partes (igual à referência "00:00:00"), usando <see cref="TimeSpan.TotalHours"/> truncado em vez de <see cref="TimeSpan.Hours"/> (que é só o COMPONENTE 0-23) — evita a hora "zerar" de volta sozinha se algum dia passar de 24h decorridas.</summary>
+    private static string FormatChronometer(TimeSpan value)
+    {
+        var totalHours = (int)value.TotalHours;
+        return $"{totalHours:00}:{value.Minutes:00}:{value.Seconds:00}";
+    }
+
+    /// <summary>v1.0.159 — recalcula o texto a mostrar (decorrido direto no progressivo, duração-decorrido travado em zero no regressivo) e manda pra janela de saída, se existir uma aberta agora.</summary>
+    private void UpdateChronometerDisplay()
+    {
+        var elapsed = CurrentChronometerElapsed();
+        var display = _chronometerMode == TeleprompterChronometerMode.CountDown
+            ? ChronometerMaxZero(_chronometerDuration - elapsed)
+            : elapsed;
+
+        _window?.SetChronometerText(FormatChronometer(display));
+    }
+
+    /// <summary>v1.0.159 — timer próprio do cronômetro (não reaproveita <see cref="_scrollSyncTimer"/>: aquele só CHECA se algo mudou a cada 150ms; este precisa ATUALIZAR o número sozinho, sem nada externo mudar nada, então faz mais sentido como um timer dedicado, só vivo enquanto <see cref="_chronometerRunning"/> — ver <see cref="ChronometerPlay"/>/<see cref="ChronometerStop"/>).</summary>
+    private void StartChronometerTimer()
+    {
+        if (_chronometerTimer is not null)
+        {
+            return;
+        }
+
+        _chronometerTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = ChronometerTickInterval };
+        _chronometerTimer.Tick += (_, _) => OnChronometerTick();
+        _chronometerTimer.Start();
+    }
+
+    private void StopChronometerTimer()
+    {
+        if (_chronometerTimer is null)
+        {
+            return;
+        }
+
+        _chronometerTimer.Stop();
+        _chronometerTimer = null;
+    }
+
+    private void OnChronometerTick()
+    {
+        UpdateChronometerDisplay();
+        RaiseStateChanged();
+    }
+
+    /// <summary>
     /// Sprint Controle-Remoto-TP, parte 3 (2026-11-17): liga junto com <see cref="_window"/> (ver
     /// <see cref="RefreshWindow"/>) — barato o bastante (só lê um double, nunca renderiza nada) pra
     /// ficar sempre rodando enquanto existir uma janela, independente do NDI/controle manual estarem
@@ -664,6 +897,7 @@ public sealed class TeleprompterViewModel : IDisposable
         StopNdi();
         StopAutoScrollTimer();
         StopScrollSyncTimer();
+        StopChronometerTimer();
 
         _window?.Close();
         _window = null;
@@ -854,6 +1088,14 @@ public sealed class TeleprompterViewModel : IDisposable
         // TeleprompterOutputWindow.SetHighlightMode. Chamado DEPOIS de SetFontSize de propósito: a
         // faixa de destaque recalculada por SetHighlightMode depende do tamanho de fonte já aplicado.
         _window.SetHighlightMode(settings.HighlightCurrentLine);
+
+        // v1.0.159 — pedido do usuário "colocar a função de cronômetro": sem isto, uma janela NOVA (ou
+        // recriada — mudou de monitor, por exemplo, ver RefreshWindow) sempre nasceria com o cronômetro
+        // escondido, mesmo que ele estivesse ligado no momento em que a janela antiga foi fechada —
+        // reaplica o estado atual (_chronometerVisible/texto) do jeito igual a Mirror/Zoom/Fonte/Realce
+        // acima, pra uma janela nova já nascer coerente com o que o dashboard mostra.
+        _window.SetChronometerVisible(_chronometerVisible);
+        UpdateChronometerDisplay();
 
         // Correção pós-entrega (v1.0.148, 2026-12-27): ver comentário completo em
         // TeleprompterOutputWindow.ForceRepaint — força a tela a repintar de verdade toda vez que

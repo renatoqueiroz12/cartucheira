@@ -147,6 +147,20 @@ public sealed class PlaylistDashboardCoordinator : IDisposable
         // controlar até o tamanho da fonte"): nova rota, mesmo critério de acesso das outras.
         host.RegisterApiRoute("POST", "/api/teleprompter/font-size", (_, body, _) => HandleTeleprompterSetFontSize(body));
 
+        // v1.0.159 — pedido do usuário "colocar a função de cronômetro, acionando pelo dashboard [...]
+        // tudo igual à referência (inclui Gravar/lap)": sete rotas novas, mesmo critério de acesso de
+        // todas as outras desta sprint (sem IsAdmin/HasAccessToProgram) — Ocultar/Exibir, modo
+        // progressivo/regressivo, duração do regressivo, e os quatro controles (Play/Stop/Gravar/
+        // Reiniciar). Todas devolvem o mesmo TeleprompterStateDto completo das outras rotas, mesmo
+        // padrão de sempre (a dashboard nunca precisa dar um GET extra depois de um POST).
+        host.RegisterApiRoute("POST", "/api/teleprompter/chronometer/visible", (_, body, _) => HandleTeleprompterChronometerVisible(body));
+        host.RegisterApiRoute("POST", "/api/teleprompter/chronometer/mode", (_, body, _) => HandleTeleprompterChronometerMode(body));
+        host.RegisterApiRoute("POST", "/api/teleprompter/chronometer/duration", (_, body, _) => HandleTeleprompterChronometerDuration(body));
+        host.RegisterApiRoute("POST", "/api/teleprompter/chronometer/play", (_, _, _) => HandleTeleprompterChronometerPlay());
+        host.RegisterApiRoute("POST", "/api/teleprompter/chronometer/stop", (_, _, _) => HandleTeleprompterChronometerStop());
+        host.RegisterApiRoute("POST", "/api/teleprompter/chronometer/reset", (_, _, _) => HandleTeleprompterChronometerReset());
+        host.RegisterApiRoute("POST", "/api/teleprompter/chronometer/lap", (_, _, _) => HandleTeleprompterChronometerLap());
+
         // Sprint Controle-Remoto-TP, parte 2 (2026-11-17): canal de push em vez da dashboard ter que
         // perguntar de novo e de novo. GET /api/teleprompter/state acima continua existindo — é o
         // que a dashboard usa pra pegar o estado inicial ao abrir a view, antes do EventSource
@@ -252,7 +266,13 @@ public sealed class PlaylistDashboardCoordinator : IDisposable
         _teleprompter.AutoScrollSpeed,
         _teleprompter.FontSizePt,
         _teleprompter.IsMirrored,
-        _teleprompter.IsOutputWindowOpen);
+        _teleprompter.IsOutputWindowOpen,
+        _teleprompter.IsChronometerVisible,
+        _teleprompter.IsChronometerRunning,
+        _teleprompter.ChronometerMode,
+        _teleprompter.ChronometerDurationSeconds,
+        _teleprompter.ChronometerElapsedSeconds,
+        _teleprompter.ChronometerLapsSeconds);
 
     /// <summary>Sprint Controle-Remoto-TP (2026-11-17) — POST /api/teleprompter/manual: liga/desliga o controle manual remoto (ver <see cref="ViewModels.TeleprompterViewModel.SetManualOverride"/> pro efeito completo, incluindo desligar a voz junto ao ligar).</summary>
     private PlaylistDashboardResponse HandleSetTeleprompterManual(string? body)
@@ -449,6 +469,100 @@ public sealed class PlaylistDashboardCoordinator : IDisposable
         return PlaylistDashboardResponse.Json(JsonSerializer.Serialize(ToTeleprompterStateDto(), JsonOptions));
     }
 
+    /// <summary>v1.0.159 — POST /api/teleprompter/chronometer/visible: liga/desliga a faixa do cronômetro na tela do TP (o "Ocultar/Exibir" da referência). Ver <see cref="ViewModels.TeleprompterViewModel.SetChronometerVisible"/>.</summary>
+    private PlaylistDashboardResponse HandleTeleprompterChronometerVisible(string? body)
+    {
+        SetChronometerVisibleRequest? request;
+        try
+        {
+            request = string.IsNullOrWhiteSpace(body) ? null : JsonSerializer.Deserialize<SetChronometerVisibleRequest>(body, JsonOptions);
+        }
+        catch (JsonException)
+        {
+            return PlaylistDashboardResponse.PlainTextError(400, "corpo da requisição inválido (esperado JSON com \"visible\": true/false).");
+        }
+
+        if (request is null)
+        {
+            return PlaylistDashboardResponse.PlainTextError(400, "\"visible\" é obrigatório (true/false).");
+        }
+
+        _teleprompter.SetChronometerVisible(request.Visible);
+        return PlaylistDashboardResponse.Json(JsonSerializer.Serialize(ToTeleprompterStateDto(), JsonOptions));
+    }
+
+    /// <summary>v1.0.159 — POST /api/teleprompter/chronometer/mode: troca entre progressivo (<c>countDown: false</c>) e regressivo (<c>countDown: true</c>), escolhido "na hora" pelo dashboard. Ver <see cref="ViewModels.TeleprompterViewModel.SetChronometerMode"/>.</summary>
+    private PlaylistDashboardResponse HandleTeleprompterChronometerMode(string? body)
+    {
+        SetChronometerModeRequest? request;
+        try
+        {
+            request = string.IsNullOrWhiteSpace(body) ? null : JsonSerializer.Deserialize<SetChronometerModeRequest>(body, JsonOptions);
+        }
+        catch (JsonException)
+        {
+            return PlaylistDashboardResponse.PlainTextError(400, "corpo da requisição inválido (esperado JSON com \"countDown\": true/false).");
+        }
+
+        if (request is null)
+        {
+            return PlaylistDashboardResponse.PlainTextError(400, "\"countDown\" é obrigatório (true = regressivo, false = progressivo).");
+        }
+
+        _teleprompter.SetChronometerMode(request.CountDown);
+        return PlaylistDashboardResponse.Json(JsonSerializer.Serialize(ToTeleprompterStateDto(), JsonOptions));
+    }
+
+    /// <summary>v1.0.159 — POST /api/teleprompter/chronometer/duration: define a duração do regressivo, em segundos. Ver <see cref="ViewModels.TeleprompterViewModel.SetChronometerDuration"/>.</summary>
+    private PlaylistDashboardResponse HandleTeleprompterChronometerDuration(string? body)
+    {
+        SetChronometerDurationRequest? request;
+        try
+        {
+            request = string.IsNullOrWhiteSpace(body) ? null : JsonSerializer.Deserialize<SetChronometerDurationRequest>(body, JsonOptions);
+        }
+        catch (JsonException)
+        {
+            return PlaylistDashboardResponse.PlainTextError(400, "corpo da requisição inválido (esperado JSON com \"seconds\": número).");
+        }
+
+        if (request is null)
+        {
+            return PlaylistDashboardResponse.PlainTextError(400, "\"seconds\" é obrigatório (número, duração do regressivo em segundos).");
+        }
+
+        _teleprompter.SetChronometerDuration(request.Seconds);
+        return PlaylistDashboardResponse.Json(JsonSerializer.Serialize(ToTeleprompterStateDto(), JsonOptions));
+    }
+
+    /// <summary>v1.0.159 — POST /api/teleprompter/chronometer/play (sem corpo): "Play" da referência — ver <see cref="ViewModels.TeleprompterViewModel.ChronometerPlay"/>.</summary>
+    private PlaylistDashboardResponse HandleTeleprompterChronometerPlay()
+    {
+        _teleprompter.ChronometerPlay();
+        return PlaylistDashboardResponse.Json(JsonSerializer.Serialize(ToTeleprompterStateDto(), JsonOptions));
+    }
+
+    /// <summary>v1.0.159 — POST /api/teleprompter/chronometer/stop (sem corpo): "Stop" da referência (pausa, não zera) — ver <see cref="ViewModels.TeleprompterViewModel.ChronometerStop"/>.</summary>
+    private PlaylistDashboardResponse HandleTeleprompterChronometerStop()
+    {
+        _teleprompter.ChronometerStop();
+        return PlaylistDashboardResponse.Json(JsonSerializer.Serialize(ToTeleprompterStateDto(), JsonOptions));
+    }
+
+    /// <summary>v1.0.159 — POST /api/teleprompter/chronometer/reset (sem corpo): "Reiniciar" da referência (zera tempo e voltas) — ver <see cref="ViewModels.TeleprompterViewModel.ChronometerReset"/>.</summary>
+    private PlaylistDashboardResponse HandleTeleprompterChronometerReset()
+    {
+        _teleprompter.ChronometerReset();
+        return PlaylistDashboardResponse.Json(JsonSerializer.Serialize(ToTeleprompterStateDto(), JsonOptions));
+    }
+
+    /// <summary>v1.0.159 — POST /api/teleprompter/chronometer/lap (sem corpo): "Gravar" da referência (marca uma volta sem parar a contagem) — ver <see cref="ViewModels.TeleprompterViewModel.ChronometerLap"/>.</summary>
+    private PlaylistDashboardResponse HandleTeleprompterChronometerLap()
+    {
+        _teleprompter.ChronometerLap();
+        return PlaylistDashboardResponse.Json(JsonSerializer.Serialize(ToTeleprompterStateDto(), JsonOptions));
+    }
+
     /// <summary>Sprint GC (2026-11-17) — GET /api/gc/state: estado atual (manual ou automático, campos no ar, se é o GC padrão) pro controle remoto da dashboard, tanto ao abrir a view quanto no estado inicial antes do EventSource conectar.</summary>
     private PlaylistDashboardResponse HandleGetGcState() =>
         PlaylistDashboardResponse.Json(JsonSerializer.Serialize(ToGcStateDto(), JsonOptions));
@@ -569,7 +683,13 @@ public sealed class PlaylistDashboardCoordinator : IDisposable
         double AutoScrollSpeed,
         double FontSizePt,
         bool Mirrored,
-        bool WindowOpen);
+        bool WindowOpen,
+        bool ChronometerVisible,
+        bool ChronometerRunning,
+        string ChronometerMode,
+        double ChronometerDurationSeconds,
+        double ChronometerElapsedSeconds,
+        IReadOnlyList<double> ChronometerLapsSeconds);
 
     private sealed record SetTeleprompterManualRequest(bool Enabled);
 
@@ -585,4 +705,10 @@ public sealed class PlaylistDashboardCoordinator : IDisposable
 
     /// <summary>Fix v1.0.102 (2026-11-17, pedido do usuário "de 1 em 1 esta com muita diferença") — <c>Speed</c> passou de <c>int</c> pra <c>double</c>: mesma faixa 1-10, resolução 10x mais fina (slider de 0.1 em 0.1, ver app.js).</summary>
     private sealed record AutoScrollSpeedRequest(double Speed);
+
+    private sealed record SetChronometerVisibleRequest(bool Visible);
+
+    private sealed record SetChronometerModeRequest(bool CountDown);
+
+    private sealed record SetChronometerDurationRequest(double Seconds);
 }

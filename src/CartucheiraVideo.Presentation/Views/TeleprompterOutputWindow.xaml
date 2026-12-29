@@ -99,5 +99,29 @@
 
         <!-- Linha de referência (fixa, onde o texto "deveria" estar sendo lido agora) — ajuda o apresentador a manter o olhar num ponto fixo, mesmo princípio do "Cue Indicator" de teleprompters comerciais. Puramente visual, não afeta rolagem. Escondida no modo "Realçar a linha atual" (a tarja preta já marca a posição sozinha). -->
         <Border x:Name="CueLine" Height="2" Background="#552D7DFF" VerticalAlignment="Top" IsHitTestVisible="False" />
+
+        <!--
+            Correção pós-entrega (v1.0.159, 2026-12-29, pedido do usuário "colocar a função de
+            cronômetro, acionando pelo dashboard, ele pega a parte inferior da tela do tp e mostra o
+            tempo, nesse momento fica menos espaço para o texto [...] qd desativa ele volta ao
+            normal"): faixa fixa na parte de BAIXO da tela, sempre fundo preto/texto branco
+            (independente do modo Realçar — é um gráfico separado do texto, não precisa seguir a
+            paleta dele), escondida por padrão (Visibility="Collapsed", só aparece quando o cronômetro
+            é ligado pelo dashboard). Altura calculada em código (ver
+            TeleprompterOutputWindow.xaml.cs/PositionCueLine, mesmo padrão de bandTop/CueLine — uma
+            FRAÇÃO de ActualHeight, não um valor fixo em pixels, pra funcionar em qualquer resolução de
+            monitor) — PositionCueLine também é quem aumenta o padding INFERIOR das caixas de texto
+            nessa mesma hora, exatamente a mesma quantidade, pra "o texto se ajustar pra caber" sem
+            nunca ficar escondido atrás da faixa do cronômetro.
+        -->
+        <Border x:Name="ChronometerBar" Visibility="Collapsed" VerticalAlignment="Bottom" Background="Black" IsHitTestVisible="False">
+            <TextBlock x:Name="ChronometerText"
+                       Text="00:00:00"
+                       Foreground="White"
+                       FontFamily="Segoe UI"
+                       FontWeight="Bold"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Center" />
+        </Border>
     </Grid>
 </Window>

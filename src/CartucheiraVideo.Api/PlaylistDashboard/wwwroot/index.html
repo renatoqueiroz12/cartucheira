@@ -298,6 +298,46 @@
               <span id="tp-font-value">54</span>
             </div>
           </div>
+
+          <!-- v1.0.159 — pedido do usuário "colocar a função de cronômetro, acionando pelo dashboard,
+               ele pega a parte inferior da tela do tp e mostra o tempo [...] o texto se ajusta para
+               caber, qd desativa o cronômetro ele volta ao normal": faixa fixa na parte de baixo da
+               tela de saída do TP (ver TeleprompterOutputWindow.xaml/ChronometerBar). Os 5 controles
+               são os mesmos da referência TPNews que o usuário escolheu ao ser perguntado ("tudo igual
+               à referência, inclui Gravar/lap"): Ocultar/Exibir (o checkbox abaixo), Play, Stop,
+               Gravar (marca uma volta sem parar) e Reiniciar (zera tempo e voltas). -->
+          <div class="tp-controls tp-chronometer-box">
+            <label class="checkbox-label">
+              <input type="checkbox" id="tp-chrono-visible-toggle" /> Cronômetro na tela (parte de baixo do TP)
+            </label>
+
+            <div id="tp-chrono-panel" class="tp-chrono-panel">
+              <div id="tp-chrono-display" class="tp-chrono-display">00:00:00</div>
+
+              <div class="tp-controls-row tp-chrono-mode-row">
+                <label class="checkbox-label">
+                  <input type="radio" name="tp-chrono-mode" id="tp-chrono-mode-up" value="up" checked /> Progressivo
+                </label>
+                <label class="checkbox-label">
+                  <input type="radio" name="tp-chrono-mode" id="tp-chrono-mode-down" value="down" /> Regressivo
+                </label>
+              </div>
+
+              <div id="tp-chrono-duration-row" class="tp-controls-row tp-chrono-duration-row hidden">
+                <label for="tp-chrono-duration-input">Duração (mm:ss)</label>
+                <input type="text" id="tp-chrono-duration-input" value="02:00" placeholder="mm:ss" />
+              </div>
+
+              <div class="tp-controls-row tp-chrono-buttons-row">
+                <button type="button" id="tp-chrono-play-button" title="Tocar/retomar a contagem">▶ Play</button>
+                <button type="button" id="tp-chrono-stop-button" title="Pausar a contagem (não zera)">⏸ Stop</button>
+                <button type="button" id="tp-chrono-lap-button" title="Marcar uma volta sem parar a contagem">● Gravar</button>
+                <button type="button" id="tp-chrono-reset-button" title="Zerar tempo e voltas">↺ Reiniciar</button>
+              </div>
+
+              <ul id="tp-chrono-laps-list" class="list tp-chrono-laps-list"></ul>
+            </div>
+          </div>
         </div>
 
         <div class="tp-col-right">

@@ -867,6 +867,72 @@ input[type="file"] {
   flex-shrink: 0;
 }
 
+/* v1.0.159 — painel do cronômetro (ver comentário completo no index.html sobre os 5 controles da
+   referência TPNews). Mesmo visual de caixa de .tp-controls já usado acima, só com margem zerada
+   porque este já é o segundo .tp-controls dentro da mesma coluna. */
+.tp-chronometer-box {
+  margin-top: 14px;
+  margin-bottom: 0;
+}
+
+.tp-chrono-panel {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Desabilitado (opacidade + sem clique) enquanto o cronômetro está OCULTO — mesmo princípio de
+   "mostra que não tem efeito agora" de #tp-window-closed-warning, só que via CSS em vez de aviso de
+   texto, porque aqui o próprio checkbox acima já deixa claro o estado. */
+.tp-chrono-panel.tp-chrono-hidden {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.tp-chrono-display {
+  font-family: "Segoe UI", var(--font-sans, sans-serif);
+  font-weight: 700;
+  font-size: 32px;
+  letter-spacing: 1px;
+  text-align: center;
+  color: var(--text-hi);
+  background: #000000;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 10px 0;
+}
+
+.tp-chrono-duration-row input[type="text"] {
+  width: 90px;
+  text-align: center;
+}
+
+.tp-chrono-buttons-row {
+  flex-wrap: wrap;
+}
+
+.tp-chrono-buttons-row button {
+  flex: 1;
+  min-width: 80px;
+}
+
+#tp-chrono-play-button.playing {
+  background: var(--amber);
+  color: var(--bg0);
+}
+
+.tp-chrono-laps-list {
+  max-height: 110px;
+  overflow-y: auto;
+}
+
+.tp-chrono-laps-list:empty {
+  display: none;
+}
+
 /* Sprint GC (2026-11-17) — monitoramento remoto do GC: mockup configurável (retângulo de
    referência 1920x1080 escalado em JS, ver renderGcMonitor em app.js) ou, sem nenhum campo
    cadastrado em Configurações → GC, a lista simples #gc-monitor-fallback (reaproveita .list). */

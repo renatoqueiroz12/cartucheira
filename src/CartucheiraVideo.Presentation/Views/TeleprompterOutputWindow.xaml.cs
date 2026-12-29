@@ -33,6 +33,16 @@ public partial class TeleprompterOutputWindow : Window
     /// <summary>Padding inferior fixo de <see cref="PromptTextBox"/>/<see cref="HighlightTextBox"/> — mesmo valor de sempre (não mexido por esta correção, que só trata do INÍCIO do texto, ver <see cref="PositionCueLine"/>).</summary>
     private const double BottomTextPadding = 40;
 
+    /// <summary>
+    /// v1.0.159 — altura de <see cref="ChronometerBar"/>, como fração de <see cref="FrameworkElement.ActualHeight"/>
+    /// (mesmo padrão de <see cref="CueLineFraction"/>, resolução-independente). 16% dá um número grande
+    /// o bastante pra ler de longe sem comer espaço demais do texto.
+    /// </summary>
+    private const double ChronometerHeightFraction = 0.16;
+
+    /// <summary>v1.0.159 — true enquanto o cronômetro está sendo exibido (ligado pelo dashboard via <see cref="SetChronometerVisible"/>) — controla tanto a visibilidade de <see cref="ChronometerBar"/> quanto o padding inferior extra das caixas de texto (ver <see cref="PositionCueLine"/>).</summary>
+    private bool _chronometerVisible;
+
     public TeleprompterOutputWindow(string deviceName)
     {
         InitializeComponent();
@@ -318,6 +328,31 @@ public partial class TeleprompterOutputWindow : Window
         // Realce pela Configuração só atualizaria esse padding na próxima vez que a janela fosse
         // redimensionada, nunca na hora.
         PositionCueLine();
+    }
+
+    /// <summary>
+    /// v1.0.159 — liga/desliga a faixa do cronômetro (<see cref="ChronometerBar"/>) na parte de baixo
+    /// da tela, pedido do usuário ("colocar a função de cronômetro, acionando pelo dashboard"). Chama
+    /// <see cref="PositionCueLine"/> (que recalcula a altura da faixa e o padding inferior do texto,
+    /// ver comentário lá) na hora, igual a <see cref="SetHighlightMode"/> — sem isso o texto só se
+    /// ajustaria no próximo redimensionamento da janela, nunca no instante em que o dashboard liga ou
+    /// desliga o cronômetro.
+    /// </summary>
+    public void SetChronometerVisible(bool visible)
+    {
+        _chronometerVisible = visible;
+        ChronometerBar.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        PositionCueLine();
+    }
+
+    /// <summary>
+    /// v1.0.159 — atualiza o texto mostrado em <see cref="ChronometerBar"/> (formato HH:MM:SS, já
+    /// pronto — a conta de progressivo/regressivo é feita em <c>TeleprompterViewModel</c>, esta janela
+    /// só desenha o texto que recebe, mesmo princípio de <see cref="SetText"/>).
+    /// </summary>
+    public void SetChronometerText(string text)
+    {
+        ChronometerText.Text = text;
     }
 
     /// <summary>
@@ -735,7 +770,28 @@ public partial class TeleprompterOutputWindow : Window
         // TARJA (HighlightTextBox) precisa disso, porque é ela (não uma linha fina) que marca a posição
         // de leitura quando o Realce está ligado.
         var topPadding = _highlightMode ? bandTop : BottomTextPadding;
-        var padding = new Thickness(HorizontalTextPadding, topPadding, HorizontalTextPadding, BottomTextPadding);
+
+        // v1.0.159 — pedido do usuário "colocar a função de cronômetro [...] ele pega a parte inferior
+        // da tela do tp e mostra o tempo, nesse momento fica menos espaço para o texto [...] o texto
+        // se ajusta para caber, qd desativa o cronômetro ele volta ao normal": quando o cronômetro está
+        // visível, ChronometerBar ocupa uma faixa (ChronometerHeightFraction da altura, ver
+        // SetChronometerVisible) na parte de baixo da tela — o padding INFERIOR do texto cresce na
+        // mesma medida, pra nenhuma linha de texto ficar desenhada atrás da faixa. Desativado
+        // (_chronometerVisible = false), chronometerHeight = 0 e o padding inferior volta a ser
+        // exatamente BottomTextPadding, igual a antes desta função existir.
+        var chronometerHeight = _chronometerVisible ? ActualHeight * ChronometerHeightFraction : 0;
+        ChronometerBar.Height = chronometerHeight;
+
+        // v1.0.159 — FontSize do XAML (padrão, pequeno) não dá conta de um número que precisa ser lido
+        // de longe — escala com a altura da própria faixa (55% dela), mesmo princípio resolução-
+        // independente do resto desta função, em vez de um valor fixo em pontos.
+        if (chronometerHeight > 0)
+        {
+            ChronometerText.FontSize = chronometerHeight * 0.55;
+        }
+
+        var bottomPadding = BottomTextPadding + chronometerHeight;
+        var padding = new Thickness(HorizontalTextPadding, topPadding, HorizontalTextPadding, bottomPadding);
         PromptTextBox.Padding = padding;
         HighlightTextBox.Padding = padding;
 

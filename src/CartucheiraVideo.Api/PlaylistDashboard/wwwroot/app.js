@@ -74,6 +74,28 @@ const tpWindowClosedWarning = document.getElementById("tp-window-closed-warning"
 const tpFontSlider = document.getElementById("tp-font-slider");
 const tpFontValue = document.getElementById("tp-font-value");
 
+// v1.0.159 — cronômetro (pedido do usuário "colocar a função de cronômetro, acionando pelo dashboard
+// [...] tudo igual à referência, inclui Gravar/lap"). Ver comentário completo no index.html sobre os
+// 5 controles (Ocultar/Exibir, Play, Stop, Gravar, Reiniciar) e os dois modos (progressivo/regressivo).
+const tpChronoVisibleToggle = document.getElementById("tp-chrono-visible-toggle");
+const tpChronoPanel = document.getElementById("tp-chrono-panel");
+const tpChronoDisplay = document.getElementById("tp-chrono-display");
+const tpChronoModeUp = document.getElementById("tp-chrono-mode-up");
+const tpChronoModeDown = document.getElementById("tp-chrono-mode-down");
+const tpChronoDurationRow = document.getElementById("tp-chrono-duration-row");
+const tpChronoDurationInput = document.getElementById("tp-chrono-duration-input");
+const tpChronoPlayButton = document.getElementById("tp-chrono-play-button");
+const tpChronoStopButton = document.getElementById("tp-chrono-stop-button");
+const tpChronoLapButton = document.getElementById("tp-chrono-lap-button");
+const tpChronoResetButton = document.getElementById("tp-chrono-reset-button");
+const tpChronoLapsList = document.getElementById("tp-chrono-laps-list");
+
+// v1.0.159 — mesmo princípio de "não sobrescreve o campo de texto exibido enquanto a pessoa está
+// digitando" já usado em applyTeleprompterState pra #tp-text-input (document.activeElement !== ...) —
+// aplicado aqui também a #tp-chrono-duration-input, senão um "state" chegando pelo SSE no meio da
+// digitação (ex.: outra pessoa mexendo no cronômetro ao mesmo tempo) apagaria o que está sendo
+// digitado.
+
 // Sprint Playlist-TP (2026-11-17) — navegador Programa→Edição→Laudas dentro da própria view
 // Teleprompter, pra carregar o texto de uma Lauda já escrita pela produção sem precisar digitar na
 // mão. Ver comentário completo no index.html (seção acima de #tp-text-input) sobre as duas decisões
@@ -1441,6 +1463,71 @@ function applyTeleprompterState(state) {
     tpSpeedSlider.value = speed;
     tpSpeedValue.textContent = speed.toFixed(1);
   }
+
+  applyChronometerState(state);
+}
+
+/// v1.0.159 — formata segundos em "HH:MM:SS" (mesmo formato de 3 partes de
+/// TeleprompterViewModel.FormatChronometer, pra número mostrado na dashboard sempre bater com o da
+/// tela física do TP).
+function formatChronometerSeconds(totalSeconds) {
+  const safe = Math.max(0, Math.floor(totalSeconds || 0));
+  const hours = Math.floor(safe / 3600);
+  const minutes = Math.floor((safe % 3600) / 60);
+  const seconds = safe % 60;
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+/// v1.0.159 — inverso de formatChronometerSeconds, só que aceita tanto "mm:ss" quanto "hh:mm:ss"
+/// (campo de Duração só precisa de mm:ss no uso normal, mas aceita o formato completo também).
+/// Retorna null se o texto não for um tempo válido, pra quem chama decidir o que fazer (não manda
+/// nada pro servidor nesse caso).
+function parseChronometerDuration(text) {
+  const parts = String(text || "").split(":").map((p) => p.trim());
+  if (parts.length < 2 || parts.length > 3 || parts.some((p) => p === "" || Number.isNaN(Number(p)))) {
+    return null;
+  }
+
+  const numbers = parts.map(Number);
+  const [hours, minutes, seconds] = numbers.length === 3 ? numbers : [0, numbers[0], numbers[1]];
+  return (hours * 3600) + (minutes * 60) + seconds;
+}
+
+/// v1.0.159 — espelha {chronometerVisible, chronometerRunning, chronometerMode, chronometerDurationSeconds,
+/// chronometerElapsedSeconds, chronometerLapsSeconds} na UI, mesmo princípio de applyTeleprompterState
+/// acima (chamado de dentro dela, pra todo "state" — inicial, SSE, ou resposta de uma ação — atualizar
+/// isto junto, sem precisar de uma segunda viagem ao servidor).
+function applyChronometerState(state) {
+  tpChronoVisibleToggle.checked = !!state.chronometerVisible;
+  tpChronoPanel.classList.toggle("tp-chrono-hidden", !state.chronometerVisible);
+
+  const isCountDown = state.chronometerMode === "down";
+  tpChronoModeUp.checked = !isCountDown;
+  tpChronoModeDown.checked = isCountDown;
+  tpChronoDurationRow.classList.toggle("hidden", !isCountDown);
+
+  const elapsed = state.chronometerElapsedSeconds || 0;
+  const duration = state.chronometerDurationSeconds || 0;
+  const displaySeconds = isCountDown ? Math.max(0, duration - elapsed) : elapsed;
+  tpChronoDisplay.textContent = formatChronometerSeconds(displaySeconds);
+
+  // Não sobrescreve o campo de duração enquanto a pessoa está digitando — mesmo cuidado de
+  // #tp-text-input em applyTeleprompterState.
+  if (document.activeElement !== tpChronoDurationInput) {
+    tpChronoDurationInput.value = formatChronometerSeconds(duration).replace(/^00:/, "");
+  }
+
+  tpChronoPlayButton.disabled = !!state.chronometerRunning;
+  tpChronoStopButton.disabled = !state.chronometerRunning;
+  tpChronoPlayButton.classList.toggle("playing", !!state.chronometerRunning);
+
+  const laps = Array.isArray(state.chronometerLapsSeconds) ? state.chronometerLapsSeconds : [];
+  tpChronoLapsList.innerHTML = "";
+  laps.forEach((lapSeconds, index) => {
+    const li = document.createElement("li");
+    li.textContent = `Volta ${index + 1}: ${formatChronometerSeconds(lapSeconds)}`;
+    tpChronoLapsList.appendChild(li);
+  });
 }
 
 async function loadTeleprompterState() {
@@ -1594,6 +1681,108 @@ tpFontSlider.addEventListener("change", async () => {
     tpError.classList.remove("hidden");
   } finally {
     tpFontDragging = false;
+  }
+});
+
+// v1.0.159 — cronômetro (pedido do usuário "colocar a função de cronômetro, acionando pelo dashboard
+// [...] tudo igual à referência, inclui Gravar/lap"). Não depende do Controle manual estar ligado de
+// propósito (ver TeleprompterViewModel._chronometerVisible) — nenhum destes botões fica desabilitado
+// por causa de tpManualToggle, só mesmo um erro de rede desabilitaria algo aqui.
+tpChronoVisibleToggle.addEventListener("change", async () => {
+  tpError.classList.add("hidden");
+  const wanted = tpChronoVisibleToggle.checked;
+  tpChronoVisibleToggle.disabled = true;
+  try {
+    applyTeleprompterState(await apiPost("/api/teleprompter/chronometer/visible", { visible: wanted }));
+  } catch (err) {
+    tpChronoVisibleToggle.checked = !wanted; // desfaz a marcação — a chamada falhou.
+    tpError.textContent = err.message;
+    tpError.classList.remove("hidden");
+  } finally {
+    tpChronoVisibleToggle.disabled = false;
+  }
+});
+
+async function sendChronometerMode(countDown) {
+  tpError.classList.add("hidden");
+  try {
+    applyTeleprompterState(await apiPost("/api/teleprompter/chronometer/mode", { countDown }));
+  } catch (err) {
+    tpError.textContent = err.message;
+    tpError.classList.remove("hidden");
+  }
+}
+
+tpChronoModeUp.addEventListener("change", () => {
+  if (tpChronoModeUp.checked) {
+    sendChronometerMode(false);
+  }
+});
+
+tpChronoModeDown.addEventListener("change", () => {
+  if (tpChronoModeDown.checked) {
+    sendChronometerMode(true);
+  }
+});
+
+/// v1.0.159 — "change" (perde o foco/Enter), não "input", pro servidor só receber um valor DIGITADO
+/// por completo (mesmo critério de qualquer campo de texto desta dashboard que manda pra API) —
+/// diferente dos sliders de fonte/velocidade acima, que mandam em "input" só pro NÚMERO ao lado
+/// atualizar, nunca a chamada de rede (essa é sempre em "change" aqui também).
+tpChronoDurationInput.addEventListener("change", async () => {
+  const seconds = parseChronometerDuration(tpChronoDurationInput.value);
+  if (seconds === null) {
+    tpError.textContent = "Duração inválida — use o formato mm:ss (ex.: 02:00) ou hh:mm:ss.";
+    tpError.classList.remove("hidden");
+    return;
+  }
+
+  tpError.classList.add("hidden");
+  try {
+    applyTeleprompterState(await apiPost("/api/teleprompter/chronometer/duration", { seconds }));
+  } catch (err) {
+    tpError.textContent = err.message;
+    tpError.classList.remove("hidden");
+  }
+});
+
+tpChronoPlayButton.addEventListener("click", async () => {
+  tpError.classList.add("hidden");
+  try {
+    applyTeleprompterState(await apiPost("/api/teleprompter/chronometer/play", {}));
+  } catch (err) {
+    tpError.textContent = err.message;
+    tpError.classList.remove("hidden");
+  }
+});
+
+tpChronoStopButton.addEventListener("click", async () => {
+  tpError.classList.add("hidden");
+  try {
+    applyTeleprompterState(await apiPost("/api/teleprompter/chronometer/stop", {}));
+  } catch (err) {
+    tpError.textContent = err.message;
+    tpError.classList.remove("hidden");
+  }
+});
+
+tpChronoLapButton.addEventListener("click", async () => {
+  tpError.classList.add("hidden");
+  try {
+    applyTeleprompterState(await apiPost("/api/teleprompter/chronometer/lap", {}));
+  } catch (err) {
+    tpError.textContent = err.message;
+    tpError.classList.remove("hidden");
+  }
+});
+
+tpChronoResetButton.addEventListener("click", async () => {
+  tpError.classList.add("hidden");
+  try {
+    applyTeleprompterState(await apiPost("/api/teleprompter/chronometer/reset", {}));
+  } catch (err) {
+    tpError.textContent = err.message;
+    tpError.classList.remove("hidden");
   }
 });
 
